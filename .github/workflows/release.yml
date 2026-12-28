@@ -2,8 +2,6 @@ name: Build & Release VoiceType Installer
 
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
   workflow_dispatch:
@@ -19,7 +17,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Check version and whether release already exists
+      - name: Resolve version and clean any draft release
         id: meta
         shell: pwsh
         env:
@@ -37,49 +35,42 @@ jobs:
           }
           $tag = "v$ver"
 
-          $shouldBuild = "true"
-          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -eq "refs/heads/main") {
-            $headers = @{
-              "Authorization" = "Bearer $env:GH_TOKEN"
-              "Accept"        = "application/vnd.github+json"
-              "User-Agent"    = "VoiceType-CI"
-            }
-            try {
-              $null = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -Headers $headers -TimeoutSec 15
-              Write-Host "Release $tag already exists — skipping installer rebuild."
-              $shouldBuild = "false"
-            } catch {
-              Write-Host "Release $tag does not exist yet — building installer."
-              $shouldBuild = "true"
-            }
+          # Remove any unpublished draft release with the same tag so public release succeeds cleanly
+          $headers = @{
+            "Authorization" = "Bearer $env:GH_TOKEN"
+            "Accept"        = "application/vnd.github+json"
+            "User-Agent"    = "VoiceType-CI"
           }
+          try {
+            $rels = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases?per_page=20" -Headers $headers -TimeoutSec 15
+            foreach ($r in $rels) {
+              if ($r.draft -eq $true -and ($r.tag_name -eq $tag -or $r.name -like "*$tag*")) {
+                Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/${{ github.repository }}/releases/$($r.id)" -Headers $headers -TimeoutSec 15 | Out-Null
+              }
+            }
+          } catch {}
 
-          "should_build=$shouldBuild" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           $global:LASTEXITCODE = 0
 
       - name: Set up Python
-        if: steps.meta.outputs.should_build == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.13"
 
       - name: Install build & runtime dependencies (CPU bundle; CUDA downloads on-demand)
-        if: steps.meta.outputs.should_build == 'true'
         run: |
           python -m pip install --upgrade pip
           pip install --no-cache-dir faster-whisper sounddevice numpy PySide6-Essentials pywin32 pynput pyinstaller pillow
 
       - name: Run unit and UI tests
-        if: steps.meta.outputs.should_build == 'true'
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
           python -m unittest discover -s tests -v
 
       - name: Inject GitHub repository & version for built-in auto-updater
-        if: steps.meta.outputs.should_build == 'true'
         shell: pwsh
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
@@ -92,16 +83,16 @@ jobs:
           $iss = Get-Content "packaging\setup.iss" -Raw -Encoding UTF8
           $iss = $iss -replace '#define MyAppVersion "[^"]*"', "#define MyAppVersion `"$ver`""
           $iss = $iss -replace "`r?`n", "`r`n"
+          [System.IO.File]::WriteAllText("$PWD\installer_check.txt", "ok", (New-Object System.Text.UTF8Encoding($false)))
+          Remove-Item "$PWD\installer_check.txt" -ErrorAction SilentlyContinue
           [System.IO.File]::WriteAllText("$PWD\packaging\setup.iss", $iss, (New-Object System.Text.UTF8Encoding($true)))
 
       - name: Generate icon & build VoiceType.exe
-        if: steps.meta.outputs.should_build == 'true'
         run: |
           python packaging\make_icon.py
           pyinstaller --noconfirm --clean packaging\pyinstaller.spec
 
       - name: Compile VoiceType_Setup.exe with Inno Setup
-        if: steps.meta.outputs.should_build == 'true'
         shell: pwsh
         run: |
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -114,10 +105,12 @@ jobs:
           }
 
       - name: Publish GitHub Release
-        if: steps.meta.outputs.should_build == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: VoiceType ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          make_latest: "true"
           files: setup\VoiceType_Setup.exe
           generate_release_notes: true
