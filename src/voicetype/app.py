@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from voicetype import APP_NAME, APP_VERSION, GITHUB_REPO
 from voicetype.core.audio import AudioRecorder, play_cue, resolve_device_index
-from voicetype.config import APP_DIR, AppConfig
+from voicetype.config import APP_DIR, IS_FROZEN, AppConfig
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey
 from voicetype.system.text_input import (
     get_foreground_hwnd,
@@ -534,7 +534,12 @@ class VoiceController(QObject):
 
         def worker() -> None:
             try:
-                info = check_for_update(repo, APP_VERSION)
+                info = check_for_update(
+                    repo,
+                    APP_VERSION,
+                    project_dir=APP_DIR,
+                    is_frozen=IS_FROZEN,
+                )
                 self._sig_update_found.emit(info, manual)
             except Exception as exc:
                 log.warning("Update check failed: %s", exc)
@@ -567,6 +572,9 @@ class VoiceController(QObject):
             self._start_update_download(info)
 
     def _on_update_check_error(self, err: str, manual: bool) -> None:
+        if self._update_progress_dlg is not None:
+            self._update_progress_dlg.close()
+            self._update_progress_dlg = None
         if manual:
             QMessageBox.warning(
                 self._settings_dialog,
@@ -587,6 +595,7 @@ class VoiceController(QObject):
                 download_and_launch_installer(
                     info,
                     on_progress=lambda pct: self._sig_update_progress.emit(pct),
+                    project_dir=APP_DIR,
                 )
                 self._sig_update_launched.emit()
             except Exception as exc:

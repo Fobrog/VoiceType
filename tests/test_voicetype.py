@@ -21,6 +21,7 @@ from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from voicetype import APP_VERSION, GITHUB_REPO  # noqa: E402
 from voicetype.config import APP_DIR, AppConfig  # noqa: E402
 from voicetype.core.audio import _resample_to_16k, _synthesize_tone_wav  # noqa: E402
 from voicetype.core.speech import (  # noqa: E402
@@ -37,7 +38,7 @@ from voicetype.system.text_input import (  # noqa: E402
     snapshot_clipboard,
 )
 from voicetype.system.uninstall import find_whisper_model_dirs  # noqa: E402
-from voicetype.system.updater import is_newer_version  # noqa: E402
+from voicetype.system.updater import can_use_git_updater, is_newer_version  # noqa: E402
 from voicetype.ui.floating_button import FloatingMicButton  # noqa: E402
 from voicetype.ui.settings_dialog import SettingsDialog  # noqa: E402
 from voicetype.ui.tray import VoiceTray  # noqa: E402
@@ -387,6 +388,14 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         self.assertFalse(is_newer_version("v1.1.0", "1.1.0"))
         self.assertTrue(is_newer_version("1.1.1", "1.1"))
         self.assertFalse(is_newer_version("1.0.9", "1.1.0"))
+
+    def test_github_repo_configured_and_git_updater_detection(self) -> None:
+        self.assertEqual(GITHUB_REPO, "Fobrog/VoiceType")
+        self.assertEqual(APP_VERSION, "1.2.0")
+        # Frozen exe must never use git pull updater
+        self.assertFalse(can_use_git_updater(APP_DIR, is_frozen=True))
+        with tempfile.TemporaryDirectory() as td:
+            self.assertFalse(can_use_git_updater(Path(td), is_frozen=False))
 
     def test_find_whisper_model_dirs(self) -> None:
         dirs = find_whisper_model_dirs()
