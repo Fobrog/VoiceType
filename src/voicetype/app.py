@@ -559,12 +559,28 @@ class VoiceController(QObject):
 
         size_str = f" ({format_size(info.size_bytes)})" if info.size_bytes else ""
         notes_preview = f"\n\nЧто нового:\n{info.notes[:400]}" if info.notes else ""
+        if info.kind == "restart":
+            prompt = (
+                f"Новая версия v{info.version} уже загружена в папку программы (сейчас запущена v{APP_VERSION}).\n"
+                "Перезапустить VoiceType сейчас, чтобы применить обновление?"
+            )
+        elif info.kind == "git":
+            prompt = (
+                f"Найдена новая версия: v{info.version} (у вас v{APP_VERSION}).\n"
+                f"Обновить код из GitHub (git pull) и перезапустить?{notes_preview}\n\n"
+                "Настройки и скачанные модели Whisper сохранятся."
+            )
+        else:
+            prompt = (
+                f"Найдена новая версия: v{info.version} (у вас v{APP_VERSION}).\n"
+                f"Скачать и обновить автоматически{size_str}?{notes_preview}\n\n"
+                "Настройки и скачанные модели Whisper сохранятся."
+            )
+
         ans = QMessageBox.question(
             self._settings_dialog,
             f"Доступно обновление {APP_NAME}",
-            f"Найдена новая версия: v{info.version} (у вас v{APP_VERSION}).\n"
-            f"Скачать и обновить автоматически{size_str}?{notes_preview}\n\n"
-            "Настройки и скачанные модели Whisper сохранятся.",
+            prompt,
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.Yes,
         )
@@ -583,7 +599,13 @@ class VoiceController(QObject):
             )
 
     def _start_update_download(self, info: UpdateInfo) -> None:
-        dlg = QProgressDialog(f"Скачивание {APP_NAME} v{info.version}...", None, 0, 100, self._settings_dialog)
+        if info.kind == "restart":
+            label = f"Перезапуск {APP_NAME} (v{info.version})..."
+        elif info.kind == "git":
+            label = f"Обновление {APP_NAME} из GitHub (v{info.version})..."
+        else:
+            label = f"Скачивание {APP_NAME} v{info.version}..."
+        dlg = QProgressDialog(label, None, 0, 100, self._settings_dialog)
         dlg.setWindowTitle(f"Обновление {APP_NAME}")
         dlg.setMinimumDuration(0)
         dlg.setValue(0)

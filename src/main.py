@@ -6,6 +6,7 @@ import ctypes
 import logging
 from logging.handlers import RotatingFileHandler
 import sys
+import time
 from pathlib import Path
 
 # Ensure project root is on sys.path even when launched from elsewhere
@@ -49,21 +50,26 @@ def _setup_logging() -> None:
     )
 
 
-def _acquire_single_instance_mutex():
+def _acquire_single_instance_mutex(wait_seconds: float = 0.0):
     kernel32 = ctypes.windll.kernel32
-    handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
-    if kernel32.GetLastError() == ERROR_ALREADY_EXISTS:
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
+        handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+        if kernel32.GetLastError() != ERROR_ALREADY_EXISTS:
+            return handle
         if handle:
             kernel32.CloseHandle(handle)
-        return None
-    return handle
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.15)
 
 
 def main() -> int:
     _setup_logging()
     log = logging.getLogger("voicetype")
 
-    mutex = _acquire_single_instance_mutex()
+    is_restarting = "--restarting" in sys.argv[1:]
+    mutex = _acquire_single_instance_mutex(wait_seconds=8.0 if is_restarting else 0.0)
     if mutex is None:
         app = QApplication(sys.argv)
         QMessageBox.information(

@@ -74,35 +74,62 @@ def can_use_git_updater(project_dir: Path, is_frozen: bool) -> bool:
         return False
 
 
+def _read_local_disk_version(project_dir: Path) -> Optional[str]:
+    """Read APP_VERSION from src/voicetype/__init__.py currently on disk."""
+    init_file = project_dir / "src" / "voicetype" / "__init__.py"
+    try:
+        text = init_file.read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', text)
+    return m.group(1).strip() if m else None
+
+
 def check_git_update(project_dir: Path, repo: str, current_version: str) -> Optional[UpdateInfo]:
-    """Check if origin/main has newer commits than local HEAD."""
+    """Check if origin/main has newer commits than local HEAD, or if disk code is newer than running process."""
     fetch = _run_git(project_dir, ["fetch", "origin", "main", "--quiet"], timeout=15)
     if fetch.returncode != 0:
         err = fetch.stderr.strip() or "git fetch failed"
         # Repo not created/pushed yet -> treat quietly on auto-check, report on manual check
         raise RuntimeError(err)
 
-    cnt_res = _run_git(project_dir, ["rev-list", "HEAD..origin/main", "--count"], timeout=5)
+    clean_repo = repo.strip().strip("/")
+    url = f"https://github.com/{clean_repo}" if clean_repo else ""
+
+    cnt_res = _run_git(project_dir, ["rev-list", "HEAD..FETCH_HEAD", "--count"], timeout=5)
+    if cnt_res.returncode != 0:
+        cnt_res = _run_git(project_dir, ["rev-list", "HEAD..origin/main", "--count"], timeout=5)
     if cnt_res.returncode != 0:
         return None
     behind = int((cnt_res.stdout or "0").strip() or "0")
     if behind <= 0:
+        # Local repo is already synced with GitHub, but check if disk files are newer than in-memory APP_VERSION
+        disk_ver = _read_local_disk_version(project_dir)
+        if disk_ver and is_newer_version(disk_ver, current_version):
+            return UpdateInfo(
+                kind="restart",
+                version=disk_ver,
+                tag=f"v{disk_ver}",
+                download_url="",
+                asset_name="restart",
+                size_bytes=0,
+                notes="",
+                release_url=url,
+            )
         return None
 
-    log_res = _run_git(project_dir, ["log", "HEAD..origin/main", "--oneline", "-n", "6"], timeout=5)
+    log_res = _run_git(project_dir, ["log", "HEAD..FETCH_HEAD", "--oneline", "-n", "6"], timeout=5)
     notes = (log_res.stdout or "").strip()
 
-    # Try reading APP_VERSION from origin/main
+    # Try reading APP_VERSION from FETCH_HEAD
     remote_ver = f"{current_version} (+{behind} комм.)"
-    ver_res = _run_git(project_dir, ["show", "origin/main:src/voicetype/__init__.py"], timeout=5)
+    ver_res = _run_git(project_dir, ["show", "FETCH_HEAD:src/voicetype/__init__.py"], timeout=5)
     if ver_res.returncode == 0:
         m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', ver_res.stdout)
         if m:
             cand = m.group(1).strip()
             remote_ver = cand if cand != current_version else f"{cand} (+{behind} комм.)"
 
-    clean_repo = repo.strip().strip("/")
-    url = f"https://github.com/{clean_repo}" if clean_repo else ""
     return UpdateInfo(
         kind="git",
         version=remote_ver,
@@ -118,13 +145,16 @@ def check_git_update(project_dir: Path, repo: str, current_version: str) -> Opti
 def apply_git_update_and_restart(
     project_dir: Path,
     on_progress: Optional[Callable[[int], None]] = None,
+    *,
+    skip_pull: bool = False,
 ) -> None:
-    """Pull fast-forward updates from origin/main and relaunch VoiceType."""
-    if on_progress:
-        on_progress(25)
-    pull = _run_git(project_dir, ["pull", "--ff-only", "origin", "main"], timeout=30)
-    if pull.returncode != 0:
-        raise RuntimeError(pull.stderr.strip() or "Не удалось выполнить git pull (--ff-only)")
+    """Pull fast-forward updates from origin/main (unless skip_pull) and relaunch VoiceType."""
+    if not skip_pull:
+        if on_progress:
+            on_progress(25)
+        pull = _run_git(project_dir, ["pull", "--ff-only", "origin", "main"], timeout=30)
+        if pull.returncode != 0:
+            raise RuntimeError(pull.stderr.strip() or "Не удалось выполнить git pull (--ff-only)")
     if on_progress:
         on_progress(100)
 
@@ -138,7 +168,7 @@ def apply_git_update_and_restart(
         | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     )
     subprocess.Popen(
-        [exe, main_py],
+        [exe, main_py, "--restarting"],
         cwd=str(project_dir),
         creationflags=creationflags,
         close_fds=True,
@@ -166,13 +196,29 @@ def _check_release_via_redirect(repo: str, current_version: str) -> Optional[Upd
 
     asset_name = "VoiceType_Setup.exe"
     download_url = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
+    size_bytes = 0
+    try:
+        head_req = urllib.request.Request(
+            download_url,
+            method="HEAD",
+            headers={"User-Agent": f"VoiceType/{current_version}"},
+        )
+        with urllib.request.urlopen(head_req, timeout=10) as head_resp:
+            size_bytes = int(head_resp.headers.get("Content-Length") or 0)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            # Release tag exists, but installer asset is not uploaded yet
+            return None
+    except Exception:
+        pass
+
     return UpdateInfo(
         kind="release",
         version=latest_ver,
         tag=tag,
         download_url=download_url,
         asset_name=asset_name,
-        size_bytes=0,
+        size_bytes=size_bytes,
         notes="",
         release_url=final_url,
     )
@@ -250,11 +296,15 @@ def download_and_launch_installer(
     *,
     project_dir: Optional[Path] = None,
 ) -> Optional[Path]:
-    """Apply either a git pull update or a silent Inno Setup .exe update."""
-    if info.kind == "git":
+    """Apply a git pull update, local restart, or silent Inno Setup .exe update."""
+    if info.kind in ("git", "restart"):
         if project_dir is None:
-            raise RuntimeError("project_dir is required for git updates")
-        apply_git_update_and_restart(project_dir, on_progress=on_progress)
+            raise RuntimeError("project_dir is required for git/restart updates")
+        apply_git_update_and_restart(
+            project_dir,
+            on_progress=on_progress,
+            skip_pull=(info.kind == "restart"),
+        )
         return None
 
     safe_ver = re.sub(r"[^0-9A-Za-z._-]", "_", info.version)

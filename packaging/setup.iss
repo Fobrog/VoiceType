@@ -6,7 +6,7 @@
 ;  - Full clean uninstaller (removes models, CUDA libs, config, logs, shortcuts)
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "1.2.1"
+#define MyAppVersion "1.2.2"
 #define MyAppPublisher "VoiceType"
 #define MyAppExeName "VoiceType.exe"
 
@@ -52,6 +52,7 @@ Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: au
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Запустить {#MyAppName} сейчас"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--restarting"; Flags: nowait skipifnotsilent
 
 [UninstallDelete]
 Type: files; Name: "{app}\voicetype.log"

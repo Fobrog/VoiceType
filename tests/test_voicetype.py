@@ -38,7 +38,12 @@ from voicetype.system.text_input import (  # noqa: E402
     snapshot_clipboard,
 )
 from voicetype.system.uninstall import find_whisper_model_dirs  # noqa: E402
-from voicetype.system.updater import can_use_git_updater, is_newer_version  # noqa: E402
+from voicetype.system.updater import (  # noqa: E402
+    _check_release_via_redirect,
+    can_use_git_updater,
+    check_git_update,
+    is_newer_version,
+)
 from voicetype.ui.floating_button import FloatingMicButton  # noqa: E402
 from voicetype.ui.settings_dialog import SettingsDialog  # noqa: E402
 from voicetype.ui.tray import VoiceTray  # noqa: E402
@@ -398,6 +403,96 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         self.assertFalse(can_use_git_updater(APP_DIR, is_frozen=True))
         with tempfile.TemporaryDirectory() as td:
             self.assertFalse(can_use_git_updater(Path(td), is_frozen=False))
+
+    def test_version_synced_between_init_and_setup_iss(self) -> None:
+        import re
+
+        iss_path = APP_DIR / "packaging" / "setup.iss"
+        raw = iss_path.read_bytes()
+        # setup.iss must keep UTF-8 BOM + CRLF for Inno Setup Cyrillic strings
+        self.assertTrue(raw.startswith(b"\xef\xbb\xbf"))
+        self.assertIn(b"\r\n", raw)
+        m = re.search(r'#define MyAppVersion "([^"]+)"', raw.decode("utf-8-sig"))
+        self.assertIsNotNone(m)
+        self.assertEqual(m.group(1), APP_VERSION)
+
+    def test_bump_version_script_updates_both_files_with_bom_and_crlf(self) -> None:
+        import importlib.util
+
+        script_path = APP_DIR / "scripts" / "bump_version.py"
+        spec = importlib.util.spec_from_file_location("bump_version", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            p_init = td_path / "__init__.py"
+            p_iss = td_path / "setup.iss"
+            p_init.write_text('APP_NAME = "VoiceType"\nAPP_VERSION = "1.2.0"\n', encoding="utf-8")
+            p_iss.write_text('#define MyAppVersion "1.2.0"\n[Setup]\n', encoding="utf-8-sig", newline="\r\n")
+
+            mod.bump_files("1.3.4", p_init, p_iss)
+
+            self.assertIn('APP_VERSION = "1.3.4"', p_init.read_text(encoding="utf-8"))
+            raw_iss = p_iss.read_bytes()
+            self.assertTrue(raw_iss.startswith(b"\xef\xbb\xbf"))
+            self.assertIn(b'#define MyAppVersion "1.3.4"\r\n', raw_iss)
+
+    def test_check_git_update_detects_disk_restart_when_repo_already_synced(self) -> None:
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            init_file = td_path / "src" / "voicetype" / "__init__.py"
+            init_file.parent.mkdir(parents=True)
+            init_file.write_text('APP_VERSION = "1.2.2"\n', encoding="utf-8")
+
+            def fake_run_git(_dir, args, timeout=15):
+                if args[0] == "fetch":
+                    return subprocess.CompletedProcess(args, 0, "", "")
+                if args[0] == "rev-list":
+                    return subprocess.CompletedProcess(args, 0, "0\n", "")
+                return subprocess.CompletedProcess(args, 1, "", "")
+
+            with patch("voicetype.system.updater._run_git", side_effect=fake_run_git):
+                info = check_git_update(td_path, "Fobrog/VoiceType", "1.2.0")
+                self.assertIsNotNone(info)
+                assert info is not None
+                self.assertEqual(info.kind, "restart")
+                self.assertEqual(info.version, "1.2.2")
+
+                # When running version already matches disk version -> None
+                self.assertIsNone(check_git_update(td_path, "Fobrog/VoiceType", "1.2.2"))
+
+    def test_check_release_via_redirect_parses_tag_and_head_size(self) -> None:
+        class FakeResp:
+            def __init__(self, url: str, headers: dict[str, str]):
+                self._url = url
+                self.headers = headers
+
+            def geturl(self) -> str:
+                return self._url
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=10):
+            if req.get_method() == "HEAD":
+                return FakeResp(req.full_url, {"Content-Length": "94500000"})
+            return FakeResp("https://github.com/Fobrog/VoiceType/releases/tag/v1.2.2", {})
+
+        with patch("voicetype.system.updater.urllib.request.urlopen", side_effect=fake_urlopen):
+            info = _check_release_via_redirect("Fobrog/VoiceType", "1.2.1")
+            self.assertIsNotNone(info)
+            assert info is not None
+            self.assertEqual(info.kind, "release")
+            self.assertEqual(info.version, "1.2.2")
+            self.assertEqual(info.size_bytes, 94500000)
+            self.assertTrue(info.download_url.endswith("/v1.2.2/VoiceType_Setup.exe"))
 
     def test_find_whisper_model_dirs(self) -> None:
         dirs = find_whisper_model_dirs()

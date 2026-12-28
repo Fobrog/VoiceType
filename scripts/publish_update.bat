@@ -13,7 +13,7 @@ if "%NEW_VER%"=="" (
 if "%MSG%"=="" set "MSG=Release v%NEW_VER%"
 
 echo [1/3] Обновление версии до %NEW_VER%...
-".venv\Scripts\python.exe" -c "import re, sys, pathlib; v = sys.argv[1]; p1 = pathlib.Path(r'src/voicetype/__init__.py'); t1 = re.sub(r'APP_VERSION\s*=\s*\"[^\"]+\"', f'APP_VERSION = \"{v}\"', p1.read_text('utf-8')); p1.write_text(t1, 'utf-8'); p2 = pathlib.Path(r'packaging/setup.iss'); t2 = re.sub(r'#define MyAppVersion \"[^\"]+\"', f'#define MyAppVersion \"{v}\"', p2.read_text('utf-8-sig')); p2.write_text(t2, 'utf-8-sig', newline='\r\n')" "%NEW_VER%"
+".venv\Scripts\python.exe" "scripts\bump_version.py" "%NEW_VER%"
 if errorlevel 1 exit /b 1
 
 echo [2/3] Запуск автотестов...
