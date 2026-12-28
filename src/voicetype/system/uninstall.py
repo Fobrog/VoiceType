@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import List, Tuple
 
 from voicetype.config import APP_DIR, CUDA_LIBS_DIR, MODELS_DIR
+from voicetype.i18n import get_language
 from voicetype.system.text_input import set_autostart
 
 # Patterns matching only faster-whisper model cache folders (never touches unrelated HF models)
@@ -63,9 +64,10 @@ def dir_size_bytes(path: Path) -> int:
 
 def format_size(num_bytes: int) -> str:
     mb = num_bytes / (1024 * 1024)
+    gb_unit, mb_unit = ("ГБ", "МБ") if get_language() in ("ru", "uk") else ("GB", "MB")
     if mb >= 1024:
-        return f"{mb / 1024:.2f} ГБ"
-    return f"{mb:.1f} МБ"
+        return f"{mb / 1024:.2f} {gb_unit}"
+    return f"{mb:.1f} {mb_unit}"
 
 
 def get_cleanup_sizes() -> Tuple[int, int]:

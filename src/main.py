@@ -26,6 +26,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from voicetype import APP_NAME  # noqa: E402
 from voicetype.app import VoiceController  # noqa: E402
+from voicetype.config import AppConfig  # noqa: E402
+from voicetype.i18n import set_language, t  # noqa: E402
 
 LOG_PATH = PROJECT_DIR / "voicetype.log"
 MUTEX_NAME = "Global\\VoiceTypeSingleInstanceMutex_v1"
@@ -68,6 +70,11 @@ def main() -> int:
     _setup_logging()
     log = logging.getLogger("voicetype")
 
+    try:
+        set_language(AppConfig.load().ui_language)
+    except Exception:
+        set_language("auto")
+
     is_restarting = "--restarting" in sys.argv[1:]
     mutex = _acquire_single_instance_mutex(wait_seconds=8.0 if is_restarting else 0.0)
     if mutex is None:
@@ -75,7 +82,7 @@ def main() -> int:
         QMessageBox.information(
             None,
             APP_NAME,
-            f"{APP_NAME} уже запущен!\nПроверь значок микрофона в трее (возле часов) или плавающую кнопку на экране.",
+            t("already_running", app=APP_NAME),
         )
         return 0
 

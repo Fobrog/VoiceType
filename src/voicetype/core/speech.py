@@ -19,6 +19,7 @@ from voicetype.core.cuda import (
     nvidia_gpu_present,
     register_cuda_dlls,
 )
+from voicetype.i18n import get_language, t
 
 # Register pip-installed CUDA / cuDNN DLLs BEFORE importing ctranslate2 / faster_whisper
 register_cuda_dlls()
@@ -53,7 +54,7 @@ def extract_speech_audio(audio: np.ndarray) -> np.ndarray:
     merged = np.concatenate(audio_chunks, axis=0).astype(np.float32, copy=False)
     return merged if merged.shape[0] >= 1920 else np.zeros((0,), dtype=np.float32)
 
-# Known Whisper silence/noise hallucinations (Russian + English)
+# Known Whisper silence/noise hallucinations (multilingual)
 _HALLUCINATION_PATTERNS = [
     r"^субтитры\s+(сделал|создавал|подогнал|подготовил|выполнил).*$",
     r"^редактор\s+субтитров.*$",
@@ -61,9 +62,17 @@ _HALLUCINATION_PATTERNS = [
     r"^продолжение\s+следует[.!?…\s]*$",
     r"^спасибо\s+за\s+просмотр[.!?…\s]*$",
     r"^подписывайтесь\s+на\s+канал[.!?…\s]*$",
+    r"^дякую\s+за\s+перегляд[.!?…\s]*$",
     r"^thank\s+you\s+for\s+watching[.!?…\s]*$",
     r"^thanks\s+for\s+watching[.!?…\s]*$",
     r"^subtitles\s+by.*$",
+    r"^gracias\s+por\s+ver[.!?…\s]*$",
+    r"^vielen\s+dank\s+f[üu]rs\s+zuschauen[.!?…\s]*$",
+    r"^merci\s+d['’]avoir\s+regard[ée][.!?…\s]*$",
+    r"^obrigado\s+por\s+assistir[.!?…\s]*$",
+    r"^izledi[ğg]iniz\s+i[çc]in\s+te[şs]ekk[üu]rler[.!?…\s]*$",
+    r"^ご視聴ありがとうございました[。!！?？\s]*$",
+    r"^感谢观看[。!！?？\s]*$",
     r"^[.…\s]+$",
 ]
 _HALLUCINATION_REGEXES = [re.compile(p, re.IGNORECASE) for p in _HALLUCINATION_PATTERNS]
@@ -101,27 +110,42 @@ def choose_fallback_language(
     detected_prob: float,
     all_probs: Optional[list[tuple[str, float]]],
     mode: str,
+    preferred_lang: str = "ru",
 ) -> Optional[str]:
-    """Prefer Russian when auto-detection guesses English/other languages with low confidence."""
-    if mode == "auto_all" or detected_lang == "ru":
+    """Avoid low-confidence wrong language guesses by preferring the user's primary language."""
+    if mode == "auto_all":
         return None
 
     probs = dict(all_probs or [])
-    ru_prob = probs.get("ru", 0.0)
-    en_prob = probs.get("en", detected_prob if detected_lang == "en" else 0.0)
-
-    if detected_lang == "en":
-        if detected_prob >= 0.72 and en_prob >= ru_prob * 1.5:
-            return None
-        return "ru"
 
     if mode == "ru_en":
+        if detected_lang == "ru":
+            return None
+        ru_prob = probs.get("ru", 0.0)
+        en_prob = probs.get("en", detected_prob if detected_lang == "en" else 0.0)
+        if detected_lang == "en":
+            return None if (detected_prob >= 0.72 and en_prob >= ru_prob * 1.5) else "ru"
         return "en" if (en_prob >= 0.72 and en_prob >= ru_prob * 1.5) else "ru"
 
     if mode in ("auto", ""):
-        if detected_prob >= 0.85:
+        pref = (preferred_lang or "en").strip().lower()
+        if detected_lang == pref:
             return None
-        return "en" if (en_prob >= 0.72 and en_prob >= ru_prob * 1.5) else "ru"
+        if pref == "ru":
+            ru_prob = probs.get("ru", 0.0)
+            en_prob = probs.get("en", detected_prob if detected_lang == "en" else 0.0)
+            if detected_lang == "en":
+                return None if (detected_prob >= 0.72 and en_prob >= ru_prob * 1.5) else "ru"
+            if detected_prob >= 0.85:
+                return None
+            return "en" if (en_prob >= 0.72 and en_prob >= ru_prob * 1.5) else "ru"
+
+        # Non-Russian UI languages (EN, ES, DE, FR, PT, UK, ZH, JA, TR, ...)
+        if detected_prob >= 0.75:
+            return None
+        pref_prob = probs.get(pref, 0.0)
+        if detected_prob < 0.55 or (pref_prob >= 0.15 and detected_prob < pref_prob * 2.0):
+            return pref
 
     return None
 
@@ -162,9 +186,9 @@ class WhisperTranscriber:
     @property
     def backend_label(self) -> str:
         if self.is_sleeping:
-            return f"{self._model_size} • Спит (VRAM свободна)"
+            return t("backend_sleeping", model=self._model_size)
         if not self._active_device:
-            return "Не загружена"
+            return t("backend_not_loaded")
         dev = "GPU (CUDA)" if self._active_device == "cuda" else "CPU"
         return f"{self._model_size} • {dev} ({self._active_compute})"
 
@@ -182,7 +206,7 @@ class WhisperTranscriber:
         """Block until an in-flight load finishes; raises RuntimeError if load failed."""
         self._load_event.wait(timeout=timeout)
         if self._model is None:
-            raise RuntimeError(self._last_load_error or "Модель не загружена")
+            raise RuntimeError(self._last_load_error or t("err_model_not_loaded"))
 
     def _create_model(self, model_size: str, dev: str, ct: str, download_root: Optional[str]) -> WhisperModel:
         # Try cached local files first (instant offline load & faster wake-up!)
@@ -262,7 +286,7 @@ class WhisperTranscriber:
             for dev, ct in attempts:
                 if on_status:
                     label = "GPU" if dev == "cuda" else "CPU"
-                    on_status(f"Загрузка {model_size} ({label})...")
+                    on_status(t("status_loading_model", model=model_size, device=label))
                 try:
                     model = self._create_model(model_size, dev, ct, download_root)
                     # Fast 1-token CUDA verification warmup (~0.1s instead of multi-second silence decode)
@@ -270,7 +294,7 @@ class WhisperTranscriber:
                         dummy = np.zeros((3200,), dtype=np.float32)
                         segs, _ = model.transcribe(
                             dummy,
-                            language="ru",
+                            language="en",
                             beam_size=1,
                             max_new_tokens=1,
                             without_timestamps=True,
@@ -291,7 +315,7 @@ class WhisperTranscriber:
                     last_err = exc
                     continue
 
-            err_msg = f"Не удалось загрузить модель Whisper: {last_err}"
+            err_msg = t("err_model_load_failed", err=last_err)
             self._last_load_error = err_msg
             raise RuntimeError(err_msg)
         finally:
@@ -333,7 +357,7 @@ class WhisperTranscriber:
         with self._lock:
             model = self._model
             if model is None:
-                raise RuntimeError("Модель ещё не загружена")
+                raise RuntimeError(t("err_model_not_loaded"))
             self._active_transcriptions += 1
             beam = 2 if self._active_device == "cpu" else 3
 
@@ -369,7 +393,11 @@ class WhisperTranscriber:
                 detected_prob = float(getattr(info, "language_probability", 1.0))
                 all_probs = getattr(info, "all_language_probs", None)
                 override = choose_fallback_language(
-                    detected_name, detected_prob, all_probs, lang_mode
+                    detected_name,
+                    detected_prob,
+                    all_probs,
+                    lang_mode,
+                    preferred_lang=get_language(),
                 )
                 if override and override != detected_name:
                     log.info(

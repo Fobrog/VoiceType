@@ -16,6 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
+from voicetype.i18n import t
+
 log = logging.getLogger("voicetype.updater")
 
 
@@ -122,13 +124,14 @@ def check_git_update(project_dir: Path, repo: str, current_version: str) -> Opti
     notes = (log_res.stdout or "").strip()
 
     # Try reading APP_VERSION from FETCH_HEAD
-    remote_ver = f"{current_version} (+{behind} комм.)"
+    commits_tag = t("git_commits_suffix", n=behind)
+    remote_ver = f"{current_version} ({commits_tag})"
     ver_res = _run_git(project_dir, ["show", "FETCH_HEAD:src/voicetype/__init__.py"], timeout=5)
     if ver_res.returncode == 0:
         m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', ver_res.stdout)
         if m:
             cand = m.group(1).strip()
-            remote_ver = cand if cand != current_version else f"{cand} (+{behind} комм.)"
+            remote_ver = cand if cand != current_version else f"{cand} ({commits_tag})"
 
     return UpdateInfo(
         kind="git",
@@ -154,7 +157,7 @@ def apply_git_update_and_restart(
             on_progress(25)
         pull = _run_git(project_dir, ["pull", "--ff-only", "origin", "main"], timeout=30)
         if pull.returncode != 0:
-            raise RuntimeError(pull.stderr.strip() or "Не удалось выполнить git pull (--ff-only)")
+            raise RuntimeError(pull.stderr.strip() or t("err_git_pull_failed"))
     if on_progress:
         on_progress(100)
 

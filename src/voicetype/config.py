@@ -46,6 +46,7 @@ class AppConfig:
     paste_delay_ms: int = 80            # Small delay before Ctrl+V
 
     # System & updates settings
+    ui_language: str = "auto"           # "auto" (Windows UI lang) or "en", "ru", "uk", "es", "de", "fr", "pt", "zh", "ja", "tr"
     autostart: bool = False             # Launch with Windows
     auto_check_updates: bool = True     # Check GitHub Releases on startup
     github_repo: str = ""               # Optional override ("owner/repo")

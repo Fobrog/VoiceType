@@ -9,6 +9,7 @@ from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPen, 
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from voicetype import APP_NAME
+from voicetype.i18n import t
 
 
 def make_tray_icon(color_hex: str) -> QIcon:
@@ -79,8 +80,13 @@ class VoiceTray(QSystemTrayIcon):
         self._on_quit = on_quit
 
         self._icons = {k: make_tray_icon(v) for k, v in self.STATE_COLORS.items()}
+        self._last_state: str = "loading"
+        self._last_is_visible: bool = True
+        self._last_unload_enabled: bool = False
+        self._last_history: List[str] = []
+
         self.setIcon(self._icons["loading"])
-        self.setToolTip(f"{APP_NAME} — загрузка модели...")
+        self.setToolTip(t("tray_loading_tooltip", app=APP_NAME))
 
         self._menu = QMenu()
         self._menu.setStyleSheet(
@@ -109,65 +115,85 @@ class VoiceTray(QSystemTrayIcon):
             """
         )
 
-        self._status_action = QAction("Загрузка модели...", self._menu)
+        self._status_action = QAction(t("tray_loading_status"), self._menu)
         self._status_action.setEnabled(False)
         self._menu.addAction(self._status_action)
         self._menu.addSeparator()
 
-        self._rec_action = QAction("Начать запись", self._menu)
+        self._rec_action = QAction(t("tray_start_rec"), self._menu)
         self._rec_action.triggered.connect(self._on_toggle_recording)
         self._menu.addAction(self._rec_action)
 
-        self._floating_action = QAction("Скрыть плавающую кнопку", self._menu)
+        self._floating_action = QAction(t("tray_hide_float"), self._menu)
         self._floating_action.triggered.connect(self._on_toggle_floating)
         self._menu.addAction(self._floating_action)
 
-        self._vis_menu = QMenu("Режим плавающей кнопки", self._menu)
+        self._vis_menu = QMenu(t("tray_vis_menu"), self._menu)
         self._vis_menu.setStyleSheet(self._menu.styleSheet())
         self._vis_actions: dict[str, QAction] = {}
-        for mode_key, label in [
-            ("always", "Всегда показывать"),
-            ("recording", "Только при записи (автоскрытие)"),
-            ("hidden", "Скрыта"),
+        for mode_key, i18n_key in [
+            ("always", "tray_vis_always"),
+            ("recording", "tray_vis_recording"),
+            ("hidden", "tray_vis_hidden"),
         ]:
-            act = QAction(label, self._vis_menu)
+            act = QAction(t(i18n_key), self._vis_menu)
             act.setCheckable(True)
             act.triggered.connect(lambda checked=False, m=mode_key: self._on_set_floating_mode(m))
             self._vis_menu.addAction(act)
             self._vis_actions[mode_key] = act
         self._menu.addMenu(self._vis_menu)
 
-        self._auto_enter_action = QAction("Нажимать Enter после вставки", self._menu)
+        self._auto_enter_action = QAction(t("tray_auto_enter"), self._menu)
         self._auto_enter_action.setCheckable(True)
         self._auto_enter_action.setChecked(False)
         self._auto_enter_action.triggered.connect(self._on_toggle_auto_enter)
         self._menu.addAction(self._auto_enter_action)
 
-        self._history_menu = QMenu("Последние фразы (вставить снова)", self._menu)
+        self._history_menu = QMenu(t("tray_history_menu"), self._menu)
         self._history_menu.setStyleSheet(self._menu.styleSheet())
         self._menu.addMenu(self._history_menu)
         self.update_history([])
 
         self._menu.addSeparator()
 
-        self._unload_action = QAction("Выгрузить из видеопамяти (VRAM)", self._menu)
+        self._unload_action = QAction(t("tray_unload_vram"), self._menu)
         self._unload_action.triggered.connect(self._on_unload_vram)
         self._menu.addAction(self._unload_action)
 
-        self._update_action = QAction("Проверить обновления...", self._menu)
+        self._update_action = QAction(t("tray_check_updates"), self._menu)
         self._update_action.triggered.connect(self._on_check_updates)
         self._menu.addAction(self._update_action)
 
-        self._settings_action = QAction("Настройки...", self._menu)
+        self._settings_action = QAction(t("tray_settings"), self._menu)
         self._settings_action.triggered.connect(self._on_open_settings)
         self._menu.addAction(self._settings_action)
 
-        self._quit_action = QAction("Выход", self._menu)
+        self._quit_action = QAction(t("tray_quit"), self._menu)
         self._quit_action.triggered.connect(self._on_quit)
         self._menu.addAction(self._quit_action)
 
         self.setContextMenu(self._menu)
         self.activated.connect(self._on_activated)
+
+    def retranslate_ui(self) -> None:
+        """Refresh all tray menu labels immediately after a UI language change."""
+        self._rec_action.setText(
+            t("tray_stop_rec") if self._last_state == "recording" else t("tray_start_rec")
+        )
+        self._floating_action.setText(
+            t("tray_hide_float") if self._last_is_visible else t("tray_show_float")
+        )
+        self._vis_menu.setTitle(t("tray_vis_menu"))
+        self._vis_actions["always"].setText(t("tray_vis_always"))
+        self._vis_actions["recording"].setText(t("tray_vis_recording"))
+        self._vis_actions["hidden"].setText(t("tray_vis_hidden"))
+        self._auto_enter_action.setText(t("tray_auto_enter"))
+        self._history_menu.setTitle(t("tray_history_menu"))
+        self.update_history(self._last_history)
+        self.set_unload_enabled(self._last_unload_enabled)
+        self._update_action.setText(t("tray_check_updates"))
+        self._settings_action.setText(t("tray_settings"))
+        self._quit_action.setText(t("tray_quit"))
 
     def context_menu(self) -> QMenu:
         return self._menu
@@ -179,34 +205,38 @@ class VoiceTray(QSystemTrayIcon):
             self._on_open_settings()
 
     def set_state(self, state: str, tooltip: str, status_line: str) -> None:
+        self._last_state = state
         self.setIcon(self._icons.get(state, self._icons["idle"]))
         self.setToolTip(tooltip)
         self._status_action.setText(status_line)
-        self._rec_action.setText("Остановить запись" if state == "recording" else "Начать запись")
+        self._rec_action.setText(t("tray_stop_rec") if state == "recording" else t("tray_start_rec"))
 
     def set_unload_enabled(self, enabled: bool) -> None:
+        self._last_unload_enabled = enabled
         self._unload_action.setEnabled(enabled)
         self._unload_action.setText(
-            "Выгрузить из видеопамяти (VRAM)" if enabled else "Видеопамять свободна (спящий режим)"
+            t("tray_unload_vram") if enabled else t("tray_vram_free")
         )
 
     def sync_checks(self, floating_mode: str, is_visible: bool, auto_enter: bool) -> None:
+        self._last_is_visible = is_visible
         self._floating_action.setText(
-            "Скрыть плавающую кнопку" if is_visible else "Показать плавающую кнопку"
+            t("tray_hide_float") if is_visible else t("tray_show_float")
         )
         for key, act in self._vis_actions.items():
             act.setChecked(key == floating_mode)
         self._auto_enter_action.setChecked(auto_enter)
 
     def update_history(self, items: List[str]) -> None:
+        self._last_history = list(items)
         self._history_menu.clear()
         if not items:
-            empty = QAction("Пока пусто", self._history_menu)
+            empty = QAction(t("tray_history_empty"), self._history_menu)
             empty.setEnabled(False)
             self._history_menu.addAction(empty)
             return
         for text in items[:10]:
             preview = text if len(text) <= 52 else text[:49] + "..."
             act = QAction(preview, self._history_menu)
-            act.triggered.connect(lambda checked=False, t=text: self._on_replay_history(t))
+            act.triggered.connect(lambda checked=False, t_item=text: self._on_replay_history(t_item))
             self._history_menu.addAction(act)

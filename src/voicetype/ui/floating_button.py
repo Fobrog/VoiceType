@@ -20,6 +20,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QWidget
 
+from voicetype.i18n import t
+
 # Win32 constants for non-activating floating overlay
 GWL_EXSTYLE = -20
 WS_EX_TOPMOST = 0x00000008
@@ -73,7 +75,7 @@ class FloatingMicButton(QWidget):
     STATE_DONE = "done"
     STATE_ERROR = "error"
 
-    def __init__(self, hotkey_label: str = "Правый Ctrl") -> None:
+    def __init__(self, hotkey_label: str = "") -> None:
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -88,8 +90,8 @@ class FloatingMicButton(QWidget):
         self.setFixedSize(196, 52)
 
         self._state: str = self.STATE_LOADING
-        self._hotkey_label: str = hotkey_label
-        self._status_text: str = "Загрузка..."
+        self._hotkey_label: str = hotkey_label or t("key_ctrl_r")
+        self._status_text: str = t("float_loading")
         self._level: float = 0.0
         self._smooth_level: float = 0.0
         self._bars: list[float] = [0.15, 0.25, 0.35, 0.25, 0.15]
@@ -264,7 +266,7 @@ class FloatingMicButton(QWidget):
         over_close = self._show_close_button() and self._close_button_rect().contains(event.position())
         if over_close != self._close_hovered:
             self._close_hovered = over_close
-            self.setToolTip("Скрыть кнопку (вернуть — клик в трее)" if over_close else "")
+            self.setToolTip(t("float_hide_tooltip") if over_close else "")
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:
@@ -379,15 +381,15 @@ class FloatingMicButton(QWidget):
         if self._state == self.STATE_RECORDING:
             self._draw_waveform_and_timer(painter, content_rect)
         elif self._state == self.STATE_TRANSCRIBING:
-            self._draw_spinner_text(painter, content_rect, self._status_text or "Распознаю...")
+            self._draw_spinner_text(painter, content_rect, self._status_text or t("float_transcribing"))
         elif self._state == self.STATE_LOADING:
-            self._draw_spinner_text(painter, content_rect, self._status_text or "Загрузка...")
+            self._draw_spinner_text(painter, content_rect, self._status_text or t("float_loading"))
         elif self._state == self.STATE_DONE:
-            self._draw_label(painter, content_rect, self._status_text or "Вставлено", QColor(167, 243, 208))
+            self._draw_label(painter, content_rect, self._status_text or t("float_done"), QColor(167, 243, 208))
         elif self._state == self.STATE_ERROR:
-            self._draw_label(painter, content_rect, self._status_text or "Ошибка", QColor(254, 215, 170))
+            self._draw_label(painter, content_rect, self._status_text or t("float_error"), QColor(254, 215, 170))
         else:
-            # Idle: two clean lines ("Голос" + subtle hotkey hint)
+            # Idle: two clean lines (localized title + subtle hotkey hint)
             title_rect = QRectF(content_rect.left(), content_rect.top() + 6, content_rect.width(), 17)
             sub_rect = QRectF(content_rect.left(), content_rect.top() + 23, content_rect.width(), 15)
 
@@ -395,7 +397,7 @@ class FloatingMicButton(QWidget):
             f_title.setWeight(QFont.Weight.DemiBold)
             painter.setFont(f_title)
             painter.setPen(QColor(241, 245, 249))
-            painter.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, "Голосовой ввод")
+            painter.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t("float_title"))
 
             f_sub = QFont("Segoe UI", 7)
             painter.setFont(f_sub)
