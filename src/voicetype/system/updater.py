@@ -145,6 +145,39 @@ def apply_git_update_and_restart(
     )
 
 
+def _check_release_via_redirect(repo: str, current_version: str) -> Optional[UpdateInfo]:
+    """Fallback release check via github.com HTML redirect (immune to api.github.com IP rate limits on VPN/WARP)."""
+    latest_page = f"https://github.com/{repo}/releases/latest"
+    req = urllib.request.Request(
+        latest_page,
+        headers={"User-Agent": f"VoiceType/{current_version}"},
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        final_url = resp.geturl()
+
+    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not m:
+        return None
+
+    tag = urllib.request.unquote(m.group(1)).strip()
+    latest_ver = tag.lstrip("vV")
+    if not latest_ver or not is_newer_version(latest_ver, current_version):
+        return None
+
+    asset_name = "VoiceType_Setup.exe"
+    download_url = f"https://github.com/{repo}/releases/download/{tag}/{asset_name}"
+    return UpdateInfo(
+        kind="release",
+        version=latest_ver,
+        tag=tag,
+        download_url=download_url,
+        asset_name=asset_name,
+        size_bytes=0,
+        notes="",
+        release_url=final_url,
+    )
+
+
 def check_for_update(
     repo: str,
     current_version: str,
@@ -172,9 +205,10 @@ def check_for_update(
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        # 404 means repository has no published releases yet
         if exc.code == 404:
             return None
+        if exc.code in (403, 429):
+            return _check_release_via_redirect(repo, current_version)
         raise
 
     tag = str(data.get("tag_name") or "").strip()

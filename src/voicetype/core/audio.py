@@ -33,8 +33,11 @@ class AudioDeviceInfo:
 
 def list_input_devices() -> List[AudioDeviceInfo]:
     """Return a clean deduplicated list of input microphones (default Windows host API)."""
-    devices = sd.query_devices()
-    hostapis = sd.query_hostapis()
+    try:
+        devices = sd.query_devices()
+        hostapis = sd.query_hostapis()
+    except Exception:
+        return []
 
     try:
         default_in = int(sd.default.device[0])

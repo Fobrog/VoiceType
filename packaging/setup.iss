@@ -6,7 +6,7 @@
 ;  - Full clean uninstaller (removes models, CUDA libs, config, logs, shortcuts)
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.2.1"
 #define MyAppPublisher "VoiceType"
 #define MyAppExeName "VoiceType.exe"
 

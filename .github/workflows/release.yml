@@ -29,7 +29,7 @@ jobs:
           if ($init -match 'APP_VERSION\s*=\s*"([^"]+)"') {
             $ver = $Matches[1].Trim()
           } else {
-            $ver = "1.2.0"
+            $ver = "1.2.1"
           }
 
           if ("${{ github.ref }}" -like "refs/tags/v*") {
@@ -39,16 +39,25 @@ jobs:
 
           $shouldBuild = "true"
           if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -eq "refs/heads/main") {
-            gh release view $tag >$null 2>&1
-            if ($LASTEXITCODE -eq 0) {
+            $headers = @{
+              "Authorization" = "Bearer $env:GH_TOKEN"
+              "Accept"        = "application/vnd.github+json"
+              "User-Agent"    = "VoiceType-CI"
+            }
+            try {
+              $null = Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/releases/tags/$tag" -Headers $headers -TimeoutSec 15
               Write-Host "Release $tag already exists — skipping installer rebuild."
               $shouldBuild = "false"
+            } catch {
+              Write-Host "Release $tag does not exist yet — building installer."
+              $shouldBuild = "true"
             }
           }
 
           "should_build=$shouldBuild" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          $global:LASTEXITCODE = 0
 
       - name: Set up Python
         if: steps.meta.outputs.should_build == 'true'
@@ -100,6 +109,9 @@ jobs:
             choco install innosetup -y
           }
           & $iscc "packaging\setup.iss"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
+          }
 
       - name: Publish GitHub Release
         if: steps.meta.outputs.should_build == 'true'
