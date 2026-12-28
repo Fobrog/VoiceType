@@ -35,6 +35,8 @@ from voicetype.i18n import (  # noqa: E402
     SUPPORTED_UI_LANGS,
     TRANSLATIONS,
     get_language,
+    priority_language_choices,
+    resolve_priority_language,
     set_language,
     speech_language_choices,
     t,
@@ -72,6 +74,7 @@ class TestConfig(unittest.TestCase):
                 hotkey="alt_r",
                 trigger_mode="toggle",
                 language="ru_en",
+                priority_language="es",
                 idle_unload_minutes=10,
                 auto_enter=True,
             )
@@ -85,6 +88,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.hotkey, "alt_r")
             self.assertEqual(loaded.trigger_mode, "toggle")
             self.assertEqual(loaded.language, "ru_en")
+            self.assertEqual(loaded.priority_language, "es")
             self.assertEqual(loaded.idle_unload_minutes, 10)
             self.assertTrue(loaded.auto_enter)
 
@@ -578,13 +582,62 @@ class TestI18n(unittest.TestCase):
                 set_language(lang)
                 tray.retranslate_ui()
                 self.assertTrue(format_hotkey("ctrl_r"))
-                dlg = SettingsDialog(AppConfig(ui_language=lang), "large-v3-turbo • GPU")
+                dlg = SettingsDialog(AppConfig(ui_language=lang, priority_language="de"), "large-v3-turbo • GPU")
                 self.assertIn(t("settings_title", app="VoiceType"), dlg.windowTitle())
+                self.assertTrue(dlg._prio_lang_combo.isEnabled())
+                self.assertEqual(dlg._prio_lang_combo.currentData(), "de")
+                # Switching speech language away from 'auto' disables priority selector
+                dlg._select_combo_data(dlg._lang_combo, "en")
+                self.assertFalse(dlg._prio_lang_combo.isEnabled())
+                dlg._select_combo_data(dlg._lang_combo, "auto")
+                self.assertTrue(dlg._prio_lang_combo.isEnabled())
                 dlg.close()
                 dlg.deleteLater()
             tray.hide()
             tray.deleteLater()
             _QT_APP.processEvents()
+        finally:
+            set_language(prev)
+
+    def test_explicit_priority_language_overrides_ui_language(self) -> None:
+        self.assertGreaterEqual(len(priority_language_choices()), 21)
+        prev = get_language()
+        try:
+            set_language("en")
+            self.assertEqual(resolve_priority_language("auto"), "en")
+            self.assertEqual(resolve_priority_language("ru"), "ru")
+            self.assertEqual(resolve_priority_language("es"), "es")
+
+            # Verify WhisperTranscriber honors explicit priority_language='ru' even when UI is English
+            transcriber = WhisperTranscriber()
+            calls: list[str | None] = []
+
+            class FakeModel:
+                def transcribe(self_inner, audio, **kwargs):
+                    calls.append(kwargs.get("language"))
+                    if kwargs.get("language") is None:
+                        info = types.SimpleNamespace(
+                            language="en",
+                            language_probability=0.35,
+                            duration_after_vad=1.0,
+                            all_language_probs=[("en", 0.35), ("ru", 0.28)],
+                        )
+                        return iter([]), info
+                    info = types.SimpleNamespace(
+                        language="ru",
+                        language_probability=1.0,
+                        duration_after_vad=1.0,
+                        all_language_probs=None,
+                    )
+                    return iter([types.SimpleNamespace(text="Привет", no_speech_prob=0.01)]), info
+
+            transcriber._model = FakeModel()
+            fake_speech = np.full((16000,), 0.08, dtype=np.float32)
+            with patch("voicetype.core.speech.extract_speech_audio", return_value=fake_speech):
+                res = transcriber.transcribe(fake_speech, language="auto", priority_language="ru")
+            self.assertEqual(calls, [None, "ru"])
+            self.assertEqual(res.text, "Привет")
+            self.assertEqual(res.language, "ru")
         finally:
             set_language(prev)
 

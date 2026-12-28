@@ -30,7 +30,8 @@ class AppConfig:
     model_size: str = "large-v3-turbo"  # large-v3-turbo, medium, small, base
     device: str = "auto"                # "auto", "cuda", "cpu"
     compute_type: str = "auto"          # "auto", "float16", "int8_float16", "int8"
-    language: str = "auto"              # "auto", "ru", "en", "uk", ...
+    language: str = "auto"              # "auto", "auto_all", "ru_en", "ru", "en", ...
+    priority_language: str = "auto"     # Preferred fallback language in "auto" mode ("auto" = UI language, or ISO code)
     initial_prompt: str = ""            # Optional vocabulary hint (names, terms)
     idle_unload_minutes: int = 5        # Auto-unload from VRAM/RAM after N min idle (0 = never)
 

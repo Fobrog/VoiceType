@@ -19,7 +19,7 @@ from voicetype.core.cuda import (
     nvidia_gpu_present,
     register_cuda_dlls,
 )
-from voicetype.i18n import get_language, t
+from voicetype.i18n import resolve_priority_language, t
 
 # Register pip-installed CUDA / cuDNN DLLs BEFORE importing ctranslate2 / faster_whisper
 register_cuda_dlls()
@@ -328,6 +328,7 @@ class WhisperTranscriber:
         audio: np.ndarray,
         language: str = "auto",
         initial_prompt: str = "",
+        priority_language: str = "auto",
     ) -> TranscriptionResult:
         """Transcribe 16kHz mono float32 numpy array."""
         audio_sec = audio.shape[0] / 16000.0 if audio.size else 0.0
@@ -397,7 +398,7 @@ class WhisperTranscriber:
                     detected_prob,
                     all_probs,
                     lang_mode,
-                    preferred_lang=get_language(),
+                    preferred_lang=resolve_priority_language(priority_language),
                 )
                 if override and override != detected_name:
                     log.info(

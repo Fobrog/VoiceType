@@ -367,6 +367,7 @@ class VoiceController(QObject):
         self._set_ui_state("transcribing", initial_msg)
 
         lang = self._config.language
+        prio_lang = self._config.priority_language
         prompt = self._config.initial_prompt
 
         def worker() -> None:
@@ -383,7 +384,12 @@ class VoiceController(QObject):
                         self._transcriber.wait_until_loaded()
                     self._sig_transcription_status.emit(t("float_transcribing"))
 
-                res = self._transcriber.transcribe(audio, language=lang, initial_prompt=prompt)
+                res = self._transcriber.transcribe(
+                    audio,
+                    language=lang,
+                    initial_prompt=prompt,
+                    priority_language=prio_lang,
+                )
                 self._sig_transcription_done.emit(res.text, res.elapsed_sec, res.language)
             except Exception as exc:
                 log.exception("Transcription error")

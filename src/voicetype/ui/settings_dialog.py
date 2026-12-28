@@ -27,7 +27,12 @@ from PySide6.QtWidgets import (
 from voicetype import APP_NAME, APP_VERSION
 from voicetype.core.audio import list_input_devices
 from voicetype.config import AppConfig
-from voicetype.i18n import speech_language_choices, t, ui_language_choices
+from voicetype.i18n import (
+    priority_language_choices,
+    speech_language_choices,
+    t,
+    ui_language_choices,
+)
 from voicetype.system.hotkeys import format_hotkey, key_to_token
 from voicetype.system.text_input import is_autostart_enabled
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
@@ -72,6 +77,11 @@ QComboBox, QLineEdit {
 }
 QComboBox:hover, QLineEdit:hover {
     border-color: #6366F1;
+}
+QComboBox:disabled {
+    background-color: #0B0D15;
+    color: #64748B;
+    border-color: #1E2438;
 }
 QComboBox QAbstractItemView {
     background-color: #181C2C;
@@ -409,7 +419,15 @@ class SettingsDialog(QDialog):
         for val, label in speech_language_choices():
             self._lang_combo.addItem(label, val)
         self._select_combo_data(self._lang_combo, config.language)
+        self._lang_combo.currentIndexChanged.connect(self._sync_priority_lang_enabled)
         form3.addRow(t("lbl_speech_lang"), self._lang_combo)
+
+        self._prio_lang_combo = QComboBox()
+        for val, label in priority_language_choices():
+            self._prio_lang_combo.addItem(label, val)
+        self._select_combo_data(self._prio_lang_combo, config.priority_language or "auto")
+        self._sync_priority_lang_enabled()
+        form3.addRow(t("lbl_priority_lang"), self._prio_lang_combo)
 
         self._prompt_edit = QLineEdit(config.initial_prompt)
         self._prompt_edit.setPlaceholderText(t("placeholder_prompt"))
@@ -490,6 +508,10 @@ class SettingsDialog(QDialog):
             if combo.itemData(i) == value:
                 combo.setCurrentIndex(i)
                 return
+
+    def _sync_priority_lang_enabled(self) -> None:
+        is_auto = (self._lang_combo.currentData() or "auto") == "auto"
+        self._prio_lang_combo.setEnabled(is_auto)
 
     def _populate_mics(self) -> None:
         self._mic_combo.clear()
@@ -661,6 +683,7 @@ class SettingsDialog(QDialog):
         self._config.model_size = self._model_combo.currentData()
         self._config.device = self._device_combo.currentData()
         self._config.language = self._lang_combo.currentData()
+        self._config.priority_language = self._prio_lang_combo.currentData() or "auto"
         self._config.initial_prompt = self._prompt_edit.text().strip()
         self._config.idle_unload_minutes = int(self._idle_unload_combo.currentData() or 0)
         self._config.auto_enter = self._auto_enter_cb.isChecked()
