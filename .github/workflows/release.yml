@@ -94,8 +94,21 @@ jobs:
           python packaging\make_icon.py
           pyinstaller --noconfirm --clean packaging\pyinstaller.spec
 
-      - name: Sign VoiceType.exe (if code-signing certificate is configured)
-        if: ${{ secrets.CODESIGN_PFX_BASE64 != '' }}
+      - name: Detect configured code-signing method
+        id: signing
+        shell: pwsh
+        env:
+          CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORG_ID }}
+        run: |
+          $hasPfx = if (-not [string]::IsNullOrWhiteSpace($env:CODESIGN_PFX_BASE64)) { "true" } else { "false" }
+          $hasSp  = if ((-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) -and (-not [string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID))) { "true" } else { "false" }
+          "has_pfx=$hasPfx" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "has_signpath=$hasSp" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Sign VoiceType.exe (if PFX certificate is configured)
+        if: steps.signing.outputs.has_pfx == 'true'
         shell: pwsh
         env:
           CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
@@ -124,8 +137,8 @@ jobs:
             throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
           }
 
-      - name: Sign VoiceType_Setup.exe (if code-signing certificate is configured)
-        if: ${{ secrets.CODESIGN_PFX_BASE64 != '' }}
+      - name: Sign VoiceType_Setup.exe (if PFX certificate is configured)
+        if: steps.signing.outputs.has_pfx == 'true'
         shell: pwsh
         env:
           CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
@@ -144,7 +157,7 @@ jobs:
 
       - name: Upload unsigned installer for SignPath (when configured)
         id: upload-unsigned
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        if: steps.signing.outputs.has_signpath == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: unsigned-installer
@@ -152,7 +165,7 @@ jobs:
           retention-days: 1
 
       - name: Sign VoiceType_Setup.exe with SignPath Foundation (free OSS signing)
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        if: steps.signing.outputs.has_signpath == 'true'
         uses: signpath/github-action-submit-signing-request@v3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -164,7 +177,7 @@ jobs:
           output-artifact-directory: signed-output
 
       - name: Use SignPath-signed installer
-        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        if: steps.signing.outputs.has_signpath == 'true'
         shell: pwsh
         run: |
           $signedZip = Get-ChildItem "signed-output" -Filter "*.zip" -Recurse | Select-Object -First 1
