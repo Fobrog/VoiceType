@@ -78,24 +78,24 @@ class HistoryDialog(FramelessDialog):
         # Seamless draggable header with crisp icon + count + close button
         hdr = QHBoxLayout()
         hdr.setSpacing(8)
-        icon_lbl = QLabel()
-        icon_lbl.setPixmap(make_line_pixmap("history", self._theme.accent, 18))
+        self._icon_lbl = QLabel()
+        self._icon_lbl.setPixmap(make_line_pixmap("history", self._theme.accent, 18))
         title = QLabel(t("tab_history"))
         title.setObjectName("TitleLabel")
         self._count_lbl = QLabel("")
         self._count_lbl.setObjectName("SubtleLabel")
-        close_btn = QPushButton()
-        close_btn.setObjectName("WinCloseBtn")
-        close_btn.setFixedSize(28, 28)
-        close_btn.setIcon(make_line_icon("close", self._theme.text_muted, 14))
-        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        close_btn.clicked.connect(self.close)
-        hdr.addWidget(icon_lbl)
+        self._close_btn = QPushButton()
+        self._close_btn.setObjectName("WinCloseBtn")
+        self._close_btn.setFixedSize(28, 28)
+        self._close_btn.setIcon(make_line_icon("close", self._theme.text_muted, 14))
+        self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_btn.clicked.connect(self.close)
+        hdr.addWidget(self._icon_lbl)
         hdr.addWidget(title)
         hdr.addStretch(1)
         hdr.addWidget(self._count_lbl)
         hdr.addSpacing(8)
-        hdr.addWidget(close_btn)
+        hdr.addWidget(self._close_btn)
         root.addLayout(hdr)
 
         self._search_edit = QLineEdit()
@@ -147,6 +147,15 @@ class HistoryDialog(FramelessDialog):
         root.addLayout(bar)
 
         self.refresh()
+
+    def apply_theme(self, theme: ThemePalette) -> None:
+        self._theme = theme
+        self.setWindowIcon(make_app_icon(theme.accent, theme.accent_fg))
+        self.set_chrome_theme(theme)
+        self.setStyleSheet(build_dark_style(self._scale, theme=theme))
+        self._icon_lbl.setPixmap(make_line_pixmap("history", theme.accent, 18))
+        self._close_btn.setIcon(make_line_icon("close", theme.text_muted, 14))
+        self.update()
 
     def _selected_entry(self) -> Optional[HistoryEntry]:
         item = self._list.currentItem()

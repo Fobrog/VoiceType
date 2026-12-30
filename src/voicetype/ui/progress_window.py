@@ -44,8 +44,8 @@ def _build_popup_style(
         pct_color = "#059669" if th.is_light else "#34D399"
         border_col = "#10B981" if th.is_light else "#065F46"
     else:
-        chunk_bg = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #F59E0B, stop:1 {th.accent})"
-        pct_color = th.accent if th.is_light else "#FBBF24"
+        chunk_bg = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {th.accent}, stop:1 {th.accent_light})"
+        pct_color = th.accent if th.is_light else th.accent_light
         border_col = th.border_strong
     return f"""
     QFrame#ProgressCard {{

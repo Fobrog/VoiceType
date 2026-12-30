@@ -612,8 +612,20 @@ class TestUI(unittest.TestCase):
         )
         tray.apply_theme(light_th)
         self.assertIn(light_th.surface, tray.context_menu().styleSheet())
+        self.assertIn(light_th.accent, tray.context_menu().styleSheet())
         tray.hide()
         tray.deleteLater()
+
+        # HistoryDialog also updates its theme live
+        from voicetype.core.history import DictationHistoryStore
+        from voicetype.ui.history_dialog import HistoryDialog
+        with tempfile.TemporaryDirectory() as td_h:
+            hstore = DictationHistoryStore(Path(td_h) / "h.json")
+            hd = HistoryDialog(hstore, theme=custom_th)
+            hd.apply_theme(light_th)
+            self.assertIn(light_th.bg, hd.styleSheet())
+            hd.close()
+            hd.deleteLater()
 
         # Reset restores default midnight preset
         dlg._reset_theme_colors()

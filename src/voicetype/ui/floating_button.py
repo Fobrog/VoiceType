@@ -21,7 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QWidget
 
 from voicetype.i18n import t
-from voicetype.ui.theme import ThemePalette, contrast_text, resolve_theme
+from voicetype.ui.theme import ThemePalette, blend_hex, contrast_text, resolve_theme
 
 # Win32 constants for non-activating floating overlay
 GWL_EXSTYLE = -20
@@ -519,49 +519,59 @@ class FloatingMicButton(QWidget):
         radius = rect.height() / 2.0
         th = self._theme
 
-        # State palette
+        # State palette — EVERY state honors the user's selected theme palette!
         if self._state == self.STATE_RECORDING:
             accent = QColor(th.recording)
-            bg_top = QColor(th.recording_bg_top)
-            bg_top.setAlpha(242)
-            bg_bot = QColor(th.recording_bg_bot)
-            bg_bot.setAlpha(246)
+            bg_top = QColor(blend_hex(th.pill_bg_top, th.recording, 0.08 if th.is_light else 0.10))
+            bg_top.setAlpha(244)
+            bg_bot = QColor(blend_hex(th.pill_bg_bot, th.recording, 0.06 if th.is_light else 0.08))
+            bg_bot.setAlpha(248)
             pulse = 0.55 + 0.45 * math.sin(self._phase * 0.9)
             border_color = QColor(th.recording)
-            border_color.setAlpha(int(160 + 95 * pulse))
+            border_color.setAlpha(int(165 + 90 * pulse))
             icon_fg = QColor(contrast_text(th.recording))
         elif self._state == self.STATE_TRANSCRIBING:
-            accent = QColor(168, 85, 247)
-            bg_top = QColor(245, 240, 255, 242) if th.is_light else QColor(28, 20, 44, 240)
-            bg_bot = QColor(235, 226, 252, 246) if th.is_light else QColor(18, 14, 30, 244)
-            border_color = QColor(168, 85, 247, 210)
-            icon_fg = QColor(255, 255, 255)
+            accent = QColor(th.accent)
+            bg_top = QColor(blend_hex(th.pill_bg_top, th.accent, 0.08 if th.is_light else 0.12))
+            bg_top.setAlpha(244)
+            bg_bot = QColor(blend_hex(th.pill_bg_bot, th.accent, 0.06 if th.is_light else 0.08))
+            bg_bot.setAlpha(248)
+            border_color = QColor(th.accent_light)
+            border_color.setAlpha(215)
+            icon_fg = QColor(th.accent_fg)
         elif self._state == self.STATE_LOADING:
-            accent = QColor(245, 158, 11)
-            bg_top = QColor(255, 250, 235, 242) if th.is_light else QColor(34, 26, 16, 238)
-            bg_bot = QColor(254, 243, 199, 246) if th.is_light else QColor(22, 18, 12, 242)
-            border_color = QColor(245, 158, 11, 200)
-            icon_fg = QColor(255, 255, 255)
+            accent = QColor(th.accent)
+            bg_top = QColor(th.pill_bg_top)
+            bg_top.setAlpha(242)
+            bg_bot = QColor(th.pill_bg_bot)
+            bg_bot.setAlpha(246)
+            border_color = QColor(th.accent_light)
+            border_color.setAlpha(195)
+            icon_fg = QColor(th.accent_fg)
         elif self._state == self.STATE_DONE:
             accent = QColor(16, 185, 129)
-            bg_top = QColor(236, 253, 245, 242) if th.is_light else QColor(14, 36, 28, 240)
-            bg_bot = QColor(209, 250, 229, 246) if th.is_light else QColor(10, 24, 20, 244)
+            bg_top = QColor(blend_hex(th.pill_bg_top, "#10B981", 0.05 if th.is_light else 0.06))
+            bg_top.setAlpha(244)
+            bg_bot = QColor(blend_hex(th.pill_bg_bot, "#10B981", 0.04 if th.is_light else 0.05))
+            bg_bot.setAlpha(248)
             border_color = QColor(16, 185, 129, 215)
             icon_fg = QColor(255, 255, 255)
         elif self._state == self.STATE_ERROR:
             accent = QColor(249, 115, 22)
-            bg_top = QColor(255, 247, 237, 242) if th.is_light else QColor(42, 22, 14, 240)
-            bg_bot = QColor(255, 237, 213, 246) if th.is_light else QColor(28, 16, 12, 244)
+            bg_top = QColor(blend_hex(th.pill_bg_top, "#F97316", 0.10 if th.is_light else 0.14))
+            bg_top.setAlpha(244)
+            bg_bot = QColor(blend_hex(th.pill_bg_bot, "#F97316", 0.08 if th.is_light else 0.10))
+            bg_bot.setAlpha(248)
             border_color = QColor(249, 115, 22, 215)
             icon_fg = QColor(255, 255, 255)
         else:  # IDLE
             accent = QColor(th.accent)
             bg_top = QColor(th.pill_bg_top)
-            bg_top.setAlpha(234 if not self._hovered else 246)
+            bg_top.setAlpha(240 if not self._hovered else 250)
             bg_bot = QColor(th.pill_bg_bot)
-            bg_bot.setAlpha(240 if not self._hovered else 250)
+            bg_bot.setAlpha(244 if not self._hovered else 252)
             border_color = QColor(th.accent_light)
-            border_color.setAlpha(135 if not self._hovered else 218)
+            border_color.setAlpha(155 if not self._hovered else 225)
             icon_fg = QColor(th.accent_fg)
 
         # Soft layered ambient glow ring
@@ -729,7 +739,7 @@ class FloatingMicButton(QWidget):
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
         th = self._theme
-        painter.setPen(QColor(th.text if th.is_light else th.recording_light))
+        painter.setPen(QColor(th.text))
         painter.drawText(timer_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, timer_text)
 
     def _draw_dot_scope_visualizer(self, painter: QPainter, area: QRectF) -> None:
@@ -738,8 +748,8 @@ class FloatingMicButton(QWidget):
         dx = area.width() / max(1, cols - 1)
         dy = area.height() / max(1, rows - 1)
         th = self._theme
-        base_col = QColor(th.recording if th.is_light else th.recording_light)
         accent_col = QColor(th.accent if th.is_light else th.accent_light)
+        rec_col = QColor(th.recording if th.is_light else th.recording_light)
         dim_alpha = 26 if not th.is_light else 34
 
         painter.setPen(Qt.PenStyle.NoPen)
@@ -763,13 +773,13 @@ class FloatingMicButton(QWidget):
                 d_a = abs(v - y_a)
                 d_b = abs(v - y_b)
                 b_a = math.exp(-(d_a * d_a) / 0.042)
-                b_b = math.exp(-(d_b * d_b) / 0.052) * 0.80
+                b_b = math.exp(-(d_b * d_b) / 0.052) * 0.85
                 bright = max(b_a, b_b)
 
-                if b_b > b_a * 1.05:
+                if b_a >= b_b:
                     col = QColor(accent_col)
                 else:
-                    col = QColor(base_col)
+                    col = QColor(rec_col)
 
                 alpha = int(dim_alpha + (255 - dim_alpha) * min(1.0, bright))
                 col.setAlpha(alpha)
@@ -820,7 +830,7 @@ class FloatingMicButton(QWidget):
         th = self._theme
 
         painter.setPen(Qt.PenStyle.NoPen)
-        bar_col = QColor(th.recording if th.is_light else th.recording_light)
+        bar_col = QColor(th.accent if th.is_light else th.accent_light)
         for i, level in enumerate(self._bars):
             h = max(4.0, level * max_h)
             x = start_x + i * (bar_w + gap)
@@ -833,16 +843,18 @@ class FloatingMicButton(QWidget):
         dots_y = area.bottom() - 12.0
         self._draw_label(painter, text_rect, self._status_text or t("float_transcribing"), QColor(self._theme.text))
 
-        # Shimmering 9-dot scanner wave while transcribing
+        # Shimmering 9-dot scanner wave in theme accent color while transcribing
         n_dots = 9
         spacing = min(11.0, (area.width() - 8.0) / max(1, n_dots - 1))
         x0 = area.left() + 4.0
         scan = (math.sin(self._phase * 1.15) * 0.5 + 0.5) * (n_dots - 1)
         painter.setPen(Qt.PenStyle.NoPen)
+        dot_base = QColor(self._theme.accent if self._theme.is_light else self._theme.accent_light)
         for i in range(n_dots):
             dist = abs(i - scan)
             glow = math.exp(-(dist * dist) / 2.4)
-            col = QColor(168, 85, 247, int(55 + 200 * glow))
+            col = QColor(dot_base)
+            col.setAlpha(int(55 + 200 * glow))
             painter.setBrush(col)
             r = 1.6 + 1.3 * glow
             painter.drawEllipse(QPointF(x0 + i * spacing, dots_y), r, r)
@@ -863,7 +875,7 @@ class FloatingMicButton(QWidget):
         painter.setBrush(track_col)
         painter.drawRoundedRect(bar_rect, 2.2, 2.2)
 
-        painter.setBrush(QColor(245, 158, 11) if self._theme.is_light else QColor(251, 191, 36))
+        painter.setBrush(QColor(self._theme.accent if self._theme.is_light else self._theme.accent_light))
         if self._load_progress is not None:
             fill_w = max(4.0 if self._load_progress > 0 else 0.0, bar_rect.width() * (self._load_progress / 100.0))
             if fill_w > 0:

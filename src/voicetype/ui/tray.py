@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from typing import Callable, List, Optional
 
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QColor, QIcon, QPalette
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from voicetype import APP_NAME
 from voicetype.i18n import t
 from voicetype.ui.icons import make_app_icon
-from voicetype.ui.theme import ThemePalette, contrast_text, resolve_theme
+from voicetype.ui.theme import ThemePalette, blend_hex, contrast_text, resolve_theme
+from voicetype.ui.window_chrome import apply_windows_chrome
 
 
 def make_tray_icon(color_hex: str, fg_hex: Optional[str] = None) -> QIcon:
@@ -73,7 +75,7 @@ class VoiceTray(QSystemTrayIcon):
 
         self._menu = QMenu()
         self._menu_scale: int = 100
-        self._apply_menu_style(100)
+        self._menu.aboutToShow.connect(lambda: apply_windows_chrome(self._menu, self._theme))
 
         self._status_action = QAction(t("tray_loading_status"), self._menu)
         self._status_action.setEnabled(False)
@@ -89,7 +91,7 @@ class VoiceTray(QSystemTrayIcon):
         self._menu.addAction(self._floating_action)
 
         self._vis_menu = QMenu(t("tray_vis_menu"), self._menu)
-        self._vis_menu.setStyleSheet(self._menu.styleSheet())
+        self._vis_menu.aboutToShow.connect(lambda: apply_windows_chrome(self._vis_menu, self._theme))
         self._vis_actions: dict[str, QAction] = {}
         for mode_key, i18n_key in [
             ("always", "tray_vis_always"),
@@ -110,9 +112,11 @@ class VoiceTray(QSystemTrayIcon):
         self._menu.addAction(self._auto_enter_action)
 
         self._history_menu = QMenu(t("tray_history_menu"), self._menu)
-        self._history_menu.setStyleSheet(self._menu.styleSheet())
+        self._history_menu.aboutToShow.connect(lambda: apply_windows_chrome(self._history_menu, self._theme))
         self._menu.addMenu(self._history_menu)
         self.update_history([])
+
+        self._apply_menu_style(100)
 
         self._paste_last_action = QAction(t("tray_paste_last", hk=self._paste_last_hk_label), self._menu)
         if self._on_paste_last is not None:
@@ -153,38 +157,64 @@ class VoiceTray(QSystemTrayIcon):
         colors = dict(self.STATE_COLORS)
         colors["idle"] = theme.accent
         colors["recording"] = theme.recording
+        colors["transcribing"] = (
+            blend_hex(theme.accent, "#000000", 0.14)
+            if theme.is_light
+            else blend_hex(theme.accent, "#FFFFFF", 0.20)
+        )
         return {k: make_tray_icon(v) for k, v in colors.items()}
 
     def _build_menu_css(self, scale_pct: int) -> str:
         th = self._theme
         s = max(80, min(150, int(scale_pct or 100))) / 100.0
-        pt = round(9.0 * s, 1)
-        pad_v = max(5, int(round(7 * s)))
+        pt = round(9.2 * s, 1)
+        pad_v = max(6, int(round(7 * s)))
         pad_h = max(14, int(round(18 * s)))
+        # Subtle theme-tinted menu surface so every color preset is unmistakable on right-click
+        menu_bg = th.surface if th.is_light else blend_hex(th.surface, th.accent, 0.04)
         return f"""
             QMenu {{
-                background-color: {th.surface};
+                background-color: {menu_bg};
                 color: {th.text};
                 border: 1px solid {th.border_strong};
-                border-radius: 8px;
                 padding: 6px;
                 font-family: 'Segoe UI';
                 font-size: {pt}pt;
             }}
             QMenu::item {{
-                padding: {pad_v}px {pad_h}px;
-                border-radius: 5px;
+                background-color: transparent;
+                color: {th.text};
+                padding: {pad_v}px {pad_h}px {pad_v}px {max(24, int(round(28 * s)))}px;
+                margin: 1px 0px;
+                border-radius: 6px;
             }}
             QMenu::item:selected {{
-                background-color: {th.accent_sel_bg};
-                color: {th.accent_sel_fg};
+                background-color: {th.accent};
+                color: {th.accent_fg};
             }}
             QMenu::item:disabled {{
                 color: {th.text_subtle};
+                background-color: transparent;
+            }}
+            QMenu::indicator {{
+                width: 9px;
+                height: 9px;
+                margin-left: 9px;
+                border-radius: 5px;
+                border: 1px solid {th.border_strong};
+                background-color: transparent;
+            }}
+            QMenu::indicator:checked {{
+                background-color: {th.accent};
+                border-color: {th.accent};
+            }}
+            QMenu::indicator:selected:checked {{
+                background-color: {th.accent_fg};
+                border-color: {th.accent_fg};
             }}
             QMenu::separator {{
                 height: 1px;
-                background: {th.border};
+                background: {th.divider};
                 margin: 5px 8px;
             }}
         """
@@ -198,11 +228,23 @@ class VoiceTray(QSystemTrayIcon):
     def _apply_menu_style(self, scale_pct: int) -> None:
         self._menu_scale = max(80, min(150, int(scale_pct or 100)))
         css = self._build_menu_css(self._menu_scale)
-        self._menu.setStyleSheet(css)
-        if hasattr(self, "_vis_menu"):
-            self._vis_menu.setStyleSheet(css)
-        if hasattr(self, "_history_menu"):
-            self._history_menu.setStyleSheet(css)
+        th = self._theme
+        pal = QPalette()
+        pal.setColor(QPalette.ColorRole.Window, QColor(th.surface))
+        pal.setColor(QPalette.ColorRole.WindowText, QColor(th.text))
+        pal.setColor(QPalette.ColorRole.Highlight, QColor(th.accent))
+        pal.setColor(QPalette.ColorRole.HighlightedText, QColor(th.accent_fg))
+        for m in (self._menu, getattr(self, "_vis_menu", None), getattr(self, "_history_menu", None)):
+            if m is None:
+                continue
+            m.setPalette(pal)
+            m.setStyleSheet(css)
+            st = m.style()
+            if st is not None:
+                st.unpolish(m)
+                st.polish(m)
+            apply_windows_chrome(m, th)
+            m.update()
 
     def apply_scale(self, scale_pct: int) -> None:
         self._apply_menu_style(scale_pct)

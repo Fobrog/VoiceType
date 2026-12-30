@@ -184,6 +184,14 @@ class VoiceController(QObject):
         self._idle_timer.timeout.connect(self._check_idle_unload)
         self._idle_timer.start()
 
+        # Temporary bottom-pill preview timer when switching themes in Settings
+        self._preview_pill_timer = QTimer(self)
+        self._preview_pill_timer.setSingleShot(True)
+        self._preview_pill_timer.timeout.connect(self._sync_floating_visibility)
+
+        # Ensure standard Qt alert/progress dialogs also follow the saved theme
+        self._apply_app_popup_style(initial_theme)
+
         # Begin loading Whisper model asynchronously
         self._load_model_async(show_toast=True, skip_warmup=False)
 
@@ -225,7 +233,9 @@ class VoiceController(QObject):
         if mode == "always":
             should_show = True
         elif mode == "recording":
-            should_show = self._state != "idle"
+            should_show = self._state != "idle" or (
+                hasattr(self, "_preview_pill_timer") and self._preview_pill_timer.isActive()
+            )
         else:
             should_show = False
 
@@ -807,11 +817,48 @@ class VoiceController(QObject):
 
     # --- Settings & Uninstall ---
 
-    def _apply_theme_to_ui(self, theme: ThemePalette) -> None:
+    def _apply_app_popup_style(self, theme: ThemePalette) -> None:
+        """Theme standard Qt popups (QMessageBox / QProgressDialog) without affecting custom frameless widgets."""
+        self._app.setStyleSheet(
+            f"""
+            QMessageBox, QProgressDialog {{
+                background-color: {theme.bg};
+                color: {theme.text};
+                font-family: 'Segoe UI';
+            }}
+            QMessageBox QLabel, QProgressDialog QLabel {{
+                color: {theme.text};
+            }}
+            QMessageBox QPushButton, QProgressDialog QPushButton {{
+                background-color: {theme.btn_bg};
+                color: {theme.text};
+                border: 1px solid {theme.border_strong};
+                border-radius: 7px;
+                padding: 5px 14px;
+                min-width: 72px;
+                font-weight: 600;
+            }}
+            QMessageBox QPushButton:hover, QProgressDialog QPushButton:hover {{
+                background-color: {theme.accent};
+                color: {theme.accent_fg};
+                border-color: {theme.accent};
+            }}
+            """
+        )
+
+    def _apply_theme_to_ui(self, theme: ThemePalette, *, preview_pill: bool = False) -> None:
         self._app.setWindowIcon(make_app_icon(theme.accent, theme.accent_fg))
+        self._apply_app_popup_style(theme)
         self._floating.apply_theme(theme)
+        self._floating.repaint()
         self._tray.apply_theme(theme)
         self._progress_win.apply_theme(theme)
+        if self._history_dialog is not None:
+            self._history_dialog.apply_theme(theme)
+        if preview_pill and self._state == "idle" and self._effective_floating_mode() != "hidden":
+            if self._effective_floating_mode() == "recording":
+                self._preview_pill_timer.start(3500)
+            self._floating.show_without_focus()
 
     def open_settings(self) -> None:
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
@@ -827,7 +874,7 @@ class VoiceController(QObject):
         )
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
-        dlg.theme_preview_changed.connect(self._apply_theme_to_ui)
+        dlg.theme_preview_changed.connect(lambda th: self._apply_theme_to_ui(th, preview_pill=True))
         dlg.hotkey_capture_changed.connect(self._hotkeys.set_paused)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
@@ -842,8 +889,10 @@ class VoiceController(QObject):
     def _on_settings_closed(self) -> None:
         self._settings_dialog = None
         self._hotkeys.set_paused(False)
+        self._preview_pill_timer.stop()
         # Ensure live preview reverts cleanly if user clicked Cancel
-        self._apply_theme_to_ui(theme_from_config(self._config))
+        self._apply_theme_to_ui(theme_from_config(self._config), preview_pill=False)
+        self._sync_floating_visibility()
 
     def _apply_new_config(self, new_cfg: AppConfig) -> None:
         old_model = self._config.model_size
