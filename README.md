@@ -8,7 +8,7 @@
 [![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Fobrog/VoiceType/releases/latest)
 [![Release](https://img.shields.io/github/v/release/Fobrog/VoiceType?style=for-the-badge&color=6366F1)](https://github.com/Fobrog/VoiceType/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/Fobrog/VoiceType/total?style=for-the-badge&color=10B981)](https://github.com/Fobrog/VoiceType/releases/latest)
-[![Engine](https://img.shields.io/badge/AI-faster--whisper%20(CUDA%20%2F%20CPU)-F59E0B?style=for-the-badge)](https://github.com/Fobrog/VoiceType/releases/latest)
+[![Engine](https://img.shields.io/badge/GPU-NVIDIA%20CUDA%20%7C%20AMD%20%26%20Intel%20Vulkan%20%7C%20CPU-F59E0B?style=for-the-badge)](https://github.com/Fobrog/VoiceType/releases/latest)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline-22C55E?style=for-the-badge)](#)
 
 <br>
@@ -32,7 +32,7 @@
 | Feature | What it gives you |
 | :--- | :--- |
 | 🌍 **10 UI Languages & 99 Speech Languages** | Interface auto-detects Windows language (EN, RU, UK, ES, DE, FR, PT, ZH, JA, TR) + Whisper recognizes **99 languages** with a configurable **Priority Language** |
-| ⚡ **NVIDIA GPU (CUDA) & CPU Support** | Runs in ~0.4–0.9s on RTX/GTX GPUs or works on any regular CPU without NVIDIA |
+| ⚡ **NVIDIA, AMD, Intel & CPU Support** | Native **NVIDIA CUDA**, **AMD Radeon / Intel Arc & Iris (Vulkan GPU)** (~17 MB runtime!), or regular **CPU** |
 | 🎮 **0% Idle CPU & Smart VRAM Unload** | Zero background CPU load; frees **~1.6 GB VRAM** automatically after 5 min of inactivity for games and wakes up instantly while you speak |
 | 🎛️ **Non-Intrusive Floating Pill** | Live voice equalizer that never steals cursor focus, freely draggable, hideable via `×`, tray click, or **"Only while recording"** mode |
 | 📋 **Clipboard Safe** | Pastes reliably in any keyboard layout and automatically restores your previous clipboard (text & screenshots) |
@@ -76,14 +76,19 @@
 
 ### 🧠 Whisper Models
 
-You can switch models anytime in **Settings → Speech Recognition (Whisper)**:
+You can switch between **9 built-in models** anytime in **Settings → Speech Recognition (Whisper)**:
 
 | Model | Download Size | Speed | Best For |
 | :--- | :---: | :---: | :--- |
-| **`large-v3-turbo`** *(rec. GPU)* | ~1.5 GB | ⚡⚡⚡ Fast on NVIDIA GPU | Best accuracy across all 99 languages & slang |
-| **`medium`** | ~1.5 GB | ⚡⚡ Medium | High accuracy alternative |
-| **`small`** *(rec. CPU)* | ~500 MB | ⚡⚡⚡ Fast on CPU | Laptops and PCs without NVIDIA GPU |
-| **`base`** | ~150 MB | ⚡⚡⚡⚡ Instant | Ultra-lightweight / older PCs |
+| **`large-v3-turbo-int8`** *(rec. GPU)* | ~770 MB *(547 MB Vulkan)* | ⚡⚡⚡⚡ Fastest GPU | 2× faster download & half VRAM, top accuracy across 99 languages |
+| **`large-v3-turbo-ru`** | ~770 MB | ⚡⚡⚡⚡ Fast GPU | Fine-tuned specifically for Russian speech & punctuation |
+| **`large-v3-turbo`** *(FP16)* | ~1.5 GB | ⚡⚡⚡ Fast GPU | Full-precision turbo model |
+| **`large-v3`** | ~2.9 GB *(1.0 GB Vulkan)* | ⚡⚡ Heavy GPU | Maximum accuracy on tough accents & noisy audio |
+| **`distil-large-v3.5`** | ~1.4 GB | ⚡⚡⚡⚡ Ultra-fast EN | Specialized ultra-fast English transcription |
+| **`medium`** | ~1.4 GB *(514 MB Vulkan)* | ⚡⚡ Medium | High accuracy alternative |
+| **`small`** *(rec. CPU)* | ~460 MB *(181 MB Vulkan)* | ⚡⚡⚡ Fast CPU | Laptops and PCs without dedicated GPU |
+| **`base`** | ~140 MB *(57 MB Vulkan)* | ⚡⚡⚡⚡ Instant | Lightweight everyday typing |
+| **`tiny`** | ~72 MB *(31 MB Vulkan)* | ⚡⚡⚡⚡⚡ Instant | Ultra-light / older PCs |
 
 ---
 
@@ -125,7 +130,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 | Возможность | Что это даёт |
 | :--- | :--- |
 | 🌍 **10 языков интерфейса и 99 языков речи** | Интерфейс сам подстраивается под Windows (RU, EN, UK, ES, DE, FR, PT, ZH, JA, TR), Whisper понимает **99 языков**, а в Настройках можно выбрать отдельный **Приоритетный язык** |
-| ⚡ **Работа на NVIDIA GPU (CUDA) и CPU** | Распознавание за ~0.4–0.9 сек на видеокартах NVIDIA или работа на любом процессоре без видеокарты |
+| ⚡ **NVIDIA, AMD, Intel и CPU** | Работает на **NVIDIA (CUDA)**, **AMD Radeon / Intel Arc и Iris (Vulkan GPU — движок всего 17 МБ!)** или на обычном **процессоре (CPU)** |
 | 🎮 **0% нагрузки в фоне и экономия VRAM** | В ожидании не грузит процессор; через 5 минут простоя освобождает **~1.6 ГБ видеопамяти** для игр и мгновенно просыпается, пока вы говорите |
 | 🎛️ **Удобная плавающая кнопка** | Живой эквалайзер, не забирает фокус у поля ввода, свободно перетаскивается, скрывается крестиком `×`, кликом по трею или автоматически (**«Только при записи»**) |
 | 📋 **Бережная работа с буфером обмена** | Надёжно вставляет текст в любой раскладке (RU / EN) и возвращает обратно ваш буфер обмена (включая скриншоты) |
@@ -169,14 +174,19 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 ### 🧠 Модели Whisper
 
-Модель можно поменять в любой момент в **Настройках → Распознавание речи (Whisper)**:
+В **Настройках → Распознавание речи (Whisper)** доступно **9 моделей** на выбор:
 
 | Модель | Размер | Скорость | Кому подходит |
 | :--- | :---: | :---: | :--- |
-| **`large-v3-turbo`** *(реком. GPU)* | ~1.5 ГБ | ⚡⚡⚡ Быстро на NVIDIA GPU | Максимальная точность для русского, английского и 99 языков |
-| **`medium`** | ~1.5 ГБ | ⚡⚡ Средне | Альтернатива высокой точности |
-| **`small`** *(реком. CPU)* | ~500 МБ | ⚡⚡⚡ Быстро на CPU | Ноутбуки и ПК без видеокарты NVIDIA |
-| **`base`** | ~150 МБ | ⚡⚡⚡⚡ Мгновенно | Максимально лёгкая для слабых ПК |
+| **`large-v3-turbo-int8`** *(реком. GPU)* | ~770 МБ *(547 МБ Vulkan)* | ⚡⚡⚡⚡ Быстро | В 2× быстрее скачивается и меньше VRAM, топ-точность на 99 языках |
+| **`large-v3-turbo-ru`** | ~770 МБ | ⚡⚡⚡⚡ Быстро | Дообучена специально под русский язык и пунктуацию |
+| **`large-v3-turbo`** *(FP16)* | ~1.5 ГБ | ⚡⚡⚡ Быстро | Полная точность FP16 |
+| **`large-v3`** | ~2.9 ГБ *(1.0 ГБ Vulkan)* | ⚡⚡ Мощный GPU | Максимальная точность для сложного аудио и акцентов |
+| **`distil-large-v3.5`** | ~1.4 ГБ | ⚡⚡⚡⚡ Супер-EN | Сверхбыстрая модель специально для английского |
+| **`medium`** | ~1.4 ГБ *(514 МБ Vulkan)* | ⚡⚡ Средне | Альтернатива высокой точности |
+| **`small`** *(реком. CPU)* | ~460 МБ *(181 МБ Vulkan)* | ⚡⚡⚡ Быстро на CPU | Ноутбуки и ПК без отдельной видеокарты |
+| **`base`** | ~140 МБ *(57 МБ Vulkan)* | ⚡⚡⚡⚡ Мгновенно | Лёгкая повседневная модель |
+| **`tiny`** | ~72 МБ *(31 МБ Vulkan)* | ⚡⚡⚡⚡⚡ Мгновенно | Ультралёгкая для слабых ПК |
 
 ---
 

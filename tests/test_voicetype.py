@@ -25,14 +25,21 @@ from voicetype import APP_VERSION, GITHUB_REPO  # noqa: E402
 from voicetype.config import APP_DIR, AppConfig  # noqa: E402
 from voicetype.core.audio import _resample_to_16k, _synthesize_tone_wav  # noqa: E402
 from voicetype.core.cuda import _resolve_pypi_wheel_url  # noqa: E402
+from voicetype.core.downloader import (  # noqa: E402
+    download_file_parallel,
+    extract_remote_zip_entries,
+)
+from voicetype.core.gpu import detect_gpus  # noqa: E402
 from voicetype.core.speech import (  # noqa: E402
     WhisperTranscriber,
     _clean_text,
     _make_hf_progress_tqdm_class,
+    _resolve_model_repo,
     _resolve_or_download_model,
     choose_fallback_language,
     extract_speech_audio,
 )
+from voicetype.core.vulkan_whisper import GGML_MODEL_MAP, _audio_to_wav_bytes  # noqa: E402
 from voicetype.i18n import (  # noqa: E402
     EXPLICIT_SPEECH_LANGUAGES,
     SUPPORTED_UI_LANGS,
@@ -417,7 +424,14 @@ class TestUI(unittest.TestCase):
 
         btn.hide()
         self.assertFalse(btn._anim_timer.isActive())
+        # Off-screen button must snap back to visible monitor when popped up via show_without_focus
+        btn.move(-99999, -99999)
+        btn.show_without_focus()
+        self.assertTrue(btn.isVisible())
+        self.assertGreater(btn.pos().x(), -50000)
         btn.close()
+        btn.deleteLater()
+        _QT_APP.processEvents()
 
     def test_settings_dialog_and_tray_instantiate(self) -> None:
         dlg = SettingsDialog(AppConfig(), "large-v3-turbo • GPU")
@@ -684,6 +698,78 @@ class TestUpdaterAndUninstall(unittest.TestCase):
                 ("https://hf-mirror.com", "1"),
             ],
         )
+
+    def test_remote_zip_range_extractor_and_parallel_downloader(self) -> None:
+        import io
+        import zipfile
+
+        # Build a real in-memory ZIP with 1 large unneeded file + 2 wanted DLLs
+        buf = io.BytesIO()
+        want_a = b"FAKE_CUDNN_OPS_DATA_" * 4096
+        want_b = b"FAKE_CUDNN_CNN_DATA_" * 1024
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("nvidia/cudnn/bin/huge_unneeded.dll", b"\x00" * 500_000)
+            zf.writestr("nvidia/cudnn/bin/cudnn_ops64_9.dll", want_a)
+            zf.writestr("nvidia/cudnn/bin/cudnn_cnn64_9.dll", want_b, compress_type=zipfile.ZIP_STORED)
+        zip_bytes = buf.getvalue()
+
+        class FakeRangeResp:
+            def __init__(self, data: bytes, total: int):
+                self._bio = io.BytesIO(data)
+                self.headers = {"Content-Length": str(total), "Accept-Ranges": "bytes"}
+
+            def read(self, n: int = -1) -> bytes:
+                return self._bio.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=15):
+            if req.get_method() == "HEAD":
+                return FakeRangeResp(b"", len(zip_bytes))
+            rng = req.headers.get("Range") or req.headers.get("range")
+            if rng and rng.startswith("bytes="):
+                s_str, e_str = rng[6:].split("-")
+                s, e = int(s_str), int(e_str)
+                slice_data = zip_bytes[s : e + 1]
+                return FakeRangeResp(slice_data, len(slice_data))
+            return FakeRangeResp(zip_bytes, len(zip_bytes))
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            with patch("voicetype.core.downloader.urllib.request.urlopen", side_effect=fake_urlopen):
+                out_files = extract_remote_zip_entries(
+                    "https://example.test/cudnn.whl",
+                    ("cudnn_ops64_9.dll", "cudnn_cnn64_9.dll"),
+                    td_path,
+                    max_workers=3,
+                )
+                self.assertEqual({p.name for p in out_files}, {"cudnn_ops64_9.dll", "cudnn_cnn64_9.dll"})
+                self.assertEqual((td_path / "cudnn_ops64_9.dll").read_bytes(), want_a)
+                self.assertEqual((td_path / "cudnn_cnn64_9.dll").read_bytes(), want_b)
+                self.assertFalse((td_path / "huge_unneeded.dll").exists())
+
+                # Also verify download_file_parallel
+                dl_dest = td_path / "full.zip"
+                download_file_parallel("https://example.test/cudnn.whl", dl_dest, max_workers=3)
+                self.assertEqual(dl_dest.read_bytes(), zip_bytes)
+
+    def test_all_catalog_models_have_ct2_and_vulkan_mappings_and_gpu_detects(self) -> None:
+        from voicetype.ui.settings_dialog import _models_list
+
+        gpu = detect_gpus()
+        self.assertIn(gpu.recommended_device, ("cuda", "vulkan", "cpu"))
+        models = _models_list()
+        self.assertGreaterEqual(len(models), 9)
+        for key, _label in models:
+            repo, _sub = _resolve_model_repo(key)
+            self.assertIsNotNone(repo, f"Missing CTranslate2 repo mapping for '{key}'")
+            self.assertIn(key, GGML_MODEL_MAP, f"Missing Vulkan GGML mapping for '{key}'")
+        wav = _audio_to_wav_bytes(np.zeros((1600,), dtype=np.float32))
+        self.assertTrue(wav.startswith(b"RIFF"))
 
 
 class TestI18n(unittest.TestCase):

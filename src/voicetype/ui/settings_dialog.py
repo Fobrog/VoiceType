@@ -244,10 +244,15 @@ DARK_STYLE = build_dark_style(100)
 
 def _models_list():
     return [
+        ("large-v3-turbo-int8", t("model_turbo_int8")),
+        ("large-v3-turbo-ru", t("model_turbo_ru")),
         ("large-v3-turbo", t("model_turbo")),
+        ("large-v3", t("model_large_v3")),
+        ("distil-large-v3.5", t("model_distil_en")),
         ("medium", t("model_medium")),
         ("small", t("model_small")),
         ("base", t("model_base")),
+        ("tiny", t("model_tiny")),
     ]
 
 
@@ -255,6 +260,7 @@ def _devices_list():
     return [
         ("auto", t("dev_auto")),
         ("cuda", t("dev_cuda")),
+        ("vulkan", t("dev_vulkan")),
         ("cpu", t("dev_cpu")),
     ]
 

@@ -29,6 +29,12 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 WM_MOUSEACTIVATE = 0x0021
 MA_NOACTIVATE = 3
+HWND_TOPMOST = -1
+SWP_NOSIZE = 0x0001
+SWP_NOMOVE = 0x0002
+SWP_NOACTIVATE = 0x0010
+SWP_FRAMECHANGED = 0x0020
+SWP_SHOWWINDOW = 0x0040
 
 
 class MSG(ctypes.Structure):
@@ -55,6 +61,33 @@ def _apply_noactivate_style(hwnd: int) -> None:
         style = get_fn(hwnd, GWL_EXSTYLE)
         new_style = style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST
         set_fn(hwnd, GWL_EXSTYLE, new_style)
+    except Exception:
+        pass
+
+
+def _raise_hwnd_topmost_noactivate(hwnd: int) -> None:
+    """Explicitly promote window to HWND_TOPMOST without stealing focus (fixes ShowWindow behind active apps)."""
+    try:
+        user32 = ctypes.windll.user32
+        user32.SetWindowPos.argtypes = [
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        ]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        user32.SetWindowPos(
+            hwnd,
+            wintypes.HWND(HWND_TOPMOST),
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+        )
     except Exception:
         pass
 
@@ -150,9 +183,37 @@ class FloatingMicButton(QWidget):
         elif not needs_anim and self._anim_timer.isActive():
             self._anim_timer.stop()
 
+    def ensure_on_screen(self) -> None:
+        """Make sure the floating pill stays inside an active monitor even after resolution/DPI changes."""
+        p = self.pos()
+        cx = p.x() + self.width() // 2
+        cy = p.y() + self.height() // 2
+        for screen in QApplication.screens():
+            if screen.availableGeometry().contains(cx, cy):
+                return
+        self._set_default_position()
+
+    def raise_topmost(self) -> None:
+        """Ensure the overlay stays above all active windows without taking keyboard focus."""
+        if not self.isVisible():
+            return
+        hwnd = int(self.winId())
+        _apply_noactivate_style(hwnd)
+        _raise_hwnd_topmost_noactivate(hwnd)
+
+    def show_without_focus(self) -> None:
+        """Reliably pop up the pill on top of foreground apps (e.g. in 'recording' auto-hide mode)."""
+        self.ensure_on_screen()
+        if not self.isVisible():
+            self.show()
+        self.raise_topmost()
+        QTimer.singleShot(0, self.raise_topmost)
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        _apply_noactivate_style(int(self.winId()))
+        hwnd = int(self.winId())
+        _apply_noactivate_style(hwnd)
+        _raise_hwnd_topmost_noactivate(hwnd)
         self._sync_anim_timer()
 
     def hideEvent(self, event) -> None:

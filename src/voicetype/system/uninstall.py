@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import List, Tuple
 
-from voicetype.config import APP_DIR, CUDA_LIBS_DIR, MODELS_DIR
+from voicetype.config import APP_DIR, CUDA_LIBS_DIR, MODELS_DIR, VULKAN_DIR
 from voicetype.i18n import get_language
 from voicetype.system.text_input import set_autostart
 

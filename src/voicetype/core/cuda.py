@@ -15,16 +15,24 @@ from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
 from voicetype.config import CUDA_LIBS_DIR
+from voicetype.core.downloader import (
+    download_file_parallel,
+    extract_remote_zip_entries,
+    format_progress_detail,
+)
 from voicetype.i18n import t
-from voicetype.system.uninstall import format_size
 
 log = logging.getLogger("voicetype.cuda")
 
 _REGISTERED_HANDLES: list = []
 _REGISTERED_DIRS: List[str] = []
 
-_REQUIRED_DLLS = ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn_ops64_9.dll")
-_CUDA_PYPI_PACKAGES = ("nvidia-cublas-cu12", "nvidia-cudnn-cu12")
+_REQUIRED_DLLS = ("cublas64_12.dll", "cublasLt64_12.dll", "cudnn_ops64_9.dll", "cudnn_cnn64_9.dll")
+# Only the exact DLLs needed by faster-whisper / CTranslate2 (skips ~600 MB of unused cuDNN precompiled engines!)
+_CUDA_WHEEL_TARGETS = (
+    ("nvidia-cublas-cu12", ("cublas64_12.dll", "cublasLt64_12.dll")),
+    ("nvidia-cudnn-cu12", ("cudnn64_9.dll", "cudnn_ops64_9.dll", "cudnn_cnn64_9.dll")),
+)
 
 
 def _add_dir(dll_dir: Path) -> bool:
@@ -143,42 +151,48 @@ def _download_and_extract_dlls(
     url: str,
     dest_dir: Path,
     label: str,
+    wanted_dlls: Tuple[str, ...],
     on_status: Optional[Callable[[str], None]] = None,
     on_progress: Optional[Callable[[str, int, str], None]] = None,
 ) -> None:
+    stage = t("prog_downloading_cuda", label=label)
+    last_pct = {"val": -1}
+
+    def _cb(done: int, total: int, speed: float) -> None:
+        if total <= 0:
+            return
+        pct = min(99, max(0, int(done * 100 / total)))
+        if pct != last_pct["val"]:
+            last_pct["val"] = pct
+            if on_status:
+                on_status(f"{label} {pct}%")
+            if on_progress:
+                on_progress(stage, pct, format_progress_detail(done, total, speed))
+
+    # Fast path: stream ONLY required DLL entries over parallel HTTP Range requests (saves ~600 MB on cuDNN!)
+    try:
+        if on_progress:
+            on_progress(stage, 0, "")
+        extract_remote_zip_entries(
+            url,
+            wanted_dlls,
+            dest_dir,
+            max_workers=6,
+            on_progress=_cb,
+        )
+        if on_progress:
+            on_progress(stage, 100, "")
+        return
+    except Exception as exc:
+        log.warning("Selective Range extraction for %s failed (%s); falling back to parallel wheel download", label, exc)
+
+    # Fallback: parallel full wheel download + selective extract
     tmp_dir = dest_dir / "_tmp"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     tmp_whl = tmp_dir / "pkg.whl"
-
+    wanted_low = {w.lower() for w in wanted_dlls}
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "VoiceType/1.0"})
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            total = int(resp.headers.get("Content-Length") or 0)
-            downloaded = 0
-            last_pct = -1
-            stage = t("prog_downloading_cuda", label=label)
-            if on_progress:
-                on_progress(stage, 0, f"0 / {format_size(total)}" if total > 0 else "")
-            with open(tmp_whl, "wb") as out:
-                while True:
-                    chunk = resp.read(1024 * 512)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    downloaded += len(chunk)
-                    if total > 0:
-                        pct = min(99, int(downloaded * 100 / total))
-                        if pct != last_pct:
-                            last_pct = pct
-                            if on_status:
-                                on_status(f"{label} {pct}%")
-                            if on_progress:
-                                on_progress(
-                                    stage,
-                                    pct,
-                                    f"{format_size(downloaded)} / {format_size(total)}",
-                                )
-
+        download_file_parallel(url, tmp_whl, max_workers=6, on_progress=_cb)
         extract_msg = t("status_extracting_cuda", label=label)
         if on_status:
             on_status(extract_msg)
@@ -187,8 +201,8 @@ def _download_and_extract_dlls(
 
         with zipfile.ZipFile(tmp_whl, "r") as zf:
             for member in zf.namelist():
-                if member.lower().endswith(".dll"):
-                    dll_name = Path(member).name
+                dll_name = Path(member).name
+                if dll_name.lower() in wanted_low:
                     target = dest_dir / dll_name
                     with zf.open(member) as src, open(target, "wb") as dst:
                         shutil.copyfileobj(src, dst)
@@ -202,7 +216,7 @@ def ensure_cuda_runtime_dlls(
     on_status: Optional[Callable[[str], None]] = None,
     on_progress: Optional[Callable[[str, int, str], None]] = None,
 ) -> bool:
-    """Ensure NVIDIA cuBLAS & cuDNN DLLs exist locally (downloads them once if missing)."""
+    """Ensure NVIDIA cuBLAS & cuDNN DLLs exist locally (downloads only needed DLLs in parallel)."""
     register_cuda_dlls()
     if has_cuda_runtime_dlls():
         return True
@@ -211,19 +225,23 @@ def ensure_cuda_runtime_dlls(
 
     CUDA_LIBS_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        for idx, pkg in enumerate(_CUDA_PYPI_PACKAGES, start=1):
-            label = f"CUDA {idx}/{len(_CUDA_PYPI_PACKAGES)}"
+        total_pkgs = len(_CUDA_WHEEL_TARGETS)
+        for idx, (pkg, wanted_dlls) in enumerate(_CUDA_WHEEL_TARGETS, start=1):
+            if all((CUDA_LIBS_DIR / d).is_file() for d in wanted_dlls):
+                continue
+            label = f"CUDA {idx}/{total_pkgs}"
             prep = t("status_preparing_cuda", label=label)
             if on_status:
                 on_status(prep)
             if on_progress:
                 on_progress(prep, 0, "")
             url = _resolve_pypi_wheel_url(pkg)
-            log.info("Downloading %s from %s", pkg, url)
+            log.info("Downloading %s (%s) from %s", pkg, ", ".join(wanted_dlls), url)
             _download_and_extract_dlls(
                 url,
                 CUDA_LIBS_DIR,
                 label,
+                wanted_dlls,
                 on_status=on_status,
                 on_progress=on_progress,
             )

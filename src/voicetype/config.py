@@ -14,6 +14,7 @@ APP_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__)
 CONFIG_PATH = APP_DIR / "config.json"
 MODELS_DIR = APP_DIR / "models"
 CUDA_LIBS_DIR = APP_DIR / "cuda_libs"
+VULKAN_DIR = APP_DIR / "vulkan_bin"
 
 
 @dataclass

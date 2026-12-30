@@ -182,8 +182,8 @@ class VoiceController(QObject):
             should_show = False
 
         if should_show:
-            if not self._floating.isVisible():
-                self._floating.show()
+            if not self._floating.isVisible() or self._state in ("recording", "transcribing", "done", "error"):
+                self._floating.show_without_focus()
         else:
             if self._floating.isVisible():
                 self._floating.hide()
@@ -755,6 +755,7 @@ class VoiceController(QObject):
         self._idle_timer.stop()
         self._hotkeys.stop()
         self._recorder.cancel()
+        self._transcriber.unload()
         self._progress_win.close()
         self._tray.hide()
         self._floating.close()

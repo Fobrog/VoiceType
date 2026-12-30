@@ -20,8 +20,10 @@ from voicetype.core.cuda import (
     nvidia_gpu_present,
     register_cuda_dlls,
 )
+from voicetype.core.downloader import format_progress_detail
+from voicetype.core.gpu import detect_gpus
+from voicetype.core.vulkan_whisper import VulkanWhisperServer
 from voicetype.i18n import resolve_priority_language, t
-from voicetype.system.uninstall import format_size
 
 # Register pip-installed CUDA / cuDNN DLLs BEFORE importing ctranslate2 / faster_whisper
 register_cuda_dlls()
@@ -163,14 +165,24 @@ _WHISPER_ALLOW_PATTERNS = [
     "vocabulary.*",
 ]
 
+# Extra curated CTranslate2 Whisper models: model_key -> (hf_repo_id, optional_subfolder)
+CUSTOM_MODEL_REPOS: dict[str, tuple[str, Optional[str]]] = {
+    "large-v3-turbo-int8": ("voxta/faster-whisper-large-v3-turbo-int8", None),
+    "large-v3-turbo-ru": ("coriollon/whisper-large-v3-turbo-russian", "ct2_int8_float16"),
+    "distil-large-v3.5": ("distil-whisper/distil-large-v3.5-ct2", None),
+}
+
+_INT8_PREFERRED_MODELS = {"large-v3-turbo-int8", "large-v3-turbo-ru"}
+
 
 def _make_hf_progress_tqdm_class(
     stage_label: str,
     on_progress: Optional[Callable[[str, int, str], None]],
 ):
-    """Build a silent tqdm subclass that forwards byte-accurate Hugging Face download progress."""
+    """Build a silent tqdm subclass that forwards byte-accurate Hugging Face download progress + speed."""
     lock = threading.Lock()
     byte_bars: list = []
+    t_start = time.monotonic()
     state = {"last_pct": -1, "last_emit": 0.0}
 
     def _emit_best(force: bool = False) -> None:
@@ -194,7 +206,8 @@ def _make_hf_progress_tqdm_class(
                 return
             state["last_pct"] = pct
             state["last_emit"] = now
-        on_progress(stage_label, pct, f"{format_size(done)} / {format_size(total)}")
+            speed = done / max(0.1, now - t_start)
+        on_progress(stage_label, pct, format_progress_detail(done, total, speed))
 
     class _SilentProgressTqdm(_BaseTqdm):
         def __init__(self, *args, **kwargs):
@@ -235,26 +248,54 @@ def _make_hf_progress_tqdm_class(
     return _SilentProgressTqdm
 
 
+def _resolve_model_repo(model_size: str) -> tuple[Optional[str], Optional[str]]:
+    """Map a VoiceType model key to (hf_repo_id, optional_subfolder)."""
+    if model_size in CUSTOM_MODEL_REPOS:
+        return CUSTOM_MODEL_REPOS[model_size]
+    if "/" in model_size:
+        return model_size, None
+    return _WHISPER_MODELS.get(model_size), None
+
+
 def _resolve_or_download_model(
     model_size: str,
     download_root: Optional[str],
     on_progress: Optional[Callable[[str, int, str], None]] = None,
 ) -> str:
     """Return local cached model directory, downloading with real 0-100% progress and resilient fallbacks."""
+    repo_id, subfolder = _resolve_model_repo(model_size)
+    patterns = (
+        [f"{subfolder}/{p}" for p in _WHISPER_ALLOW_PATTERNS]
+        if subfolder
+        else _WHISPER_ALLOW_PATTERNS
+    )
+
     # 1. Instant local cache hit (zero network I/O)
     try:
-        cached = _fw_download_model(
-            model_size,
-            local_files_only=True,
-            cache_dir=download_root,
-        )
-        if cached:
-            return cached
+        if subfolder is None and model_size not in CUSTOM_MODEL_REPOS:
+            cached = _fw_download_model(
+                model_size,
+                local_files_only=True,
+                cache_dir=download_root,
+            )
+            if cached:
+                return cached
+        elif repo_id:
+            cache_kw: dict = {
+                "allow_patterns": patterns,
+                "local_files_only": True,
+            }
+            if download_root is not None:
+                cache_kw["cache_dir"] = download_root
+            cached = huggingface_hub.snapshot_download(repo_id, **cache_kw)
+            if cached:
+                cand = os.path.join(cached, subfolder) if subfolder else cached
+                if os.path.isfile(os.path.join(cand, "model.bin")):
+                    return cand
     except Exception:
         pass
 
     # 2. Download with byte-accurate progress reporting via huggingface_hub
-    repo_id = model_size if "/" in model_size else _WHISPER_MODELS.get(model_size)
     if not repo_id:
         return model_size
 
@@ -263,7 +304,7 @@ def _resolve_or_download_model(
         on_progress(stage, 0, "")
 
     # Try 3 transport strategies so ISP/DPI/Xet issues don't stall first-time downloads:
-    # (1) Standard HF Hub, (2) Direct HTTPS without Xet, (3) Public HF mirror without Xet.
+    # (1) High-performance HF Xet/Hub, (2) Direct HTTPS without Xet, (3) Public HF mirror without Xet.
     strategies = [
         ("huggingface.co", False, None),
         ("huggingface.co (direct HTTPS)", True, None),
@@ -271,9 +312,11 @@ def _resolve_or_download_model(
     ]
     last_exc: Optional[Exception] = None
     prev_xet_env = os.environ.get("HF_HUB_DISABLE_XET")
+    prev_hp_env = os.environ.get("HF_XET_HIGH_PERFORMANCE")
     prev_xet_const = getattr(huggingface_hub.constants, "HF_HUB_DISABLE_XET", False)
 
     try:
+        os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
         for label, disable_xet, endpoint in strategies:
             try:
                 if disable_xet:
@@ -288,9 +331,10 @@ def _resolve_or_download_model(
 
                 tqdm_cls = _make_hf_progress_tqdm_class(stage, on_progress)
                 kwargs: dict = {
-                    "allow_patterns": _WHISPER_ALLOW_PATTERNS,
+                    "allow_patterns": patterns,
                     "tqdm_class": tqdm_cls,
                     "etag_timeout": 20,
+                    "max_workers": 8,
                 }
                 if download_root is not None:
                     kwargs["cache_dir"] = download_root
@@ -301,7 +345,7 @@ def _resolve_or_download_model(
                 local_dir = huggingface_hub.snapshot_download(repo_id, **kwargs)
                 if on_progress:
                     on_progress(stage, 100, "")
-                return local_dir
+                return os.path.join(local_dir, subfolder) if subfolder else local_dir
             except Exception as exc:
                 last_exc = exc
                 log.warning("Download attempt via %s failed: %s", label, exc)
@@ -310,16 +354,21 @@ def _resolve_or_download_model(
             os.environ.pop("HF_HUB_DISABLE_XET", None)
         else:
             os.environ["HF_HUB_DISABLE_XET"] = prev_xet_env
+        if prev_hp_env is None:
+            os.environ.pop("HF_XET_HIGH_PERFORMANCE", None)
+        else:
+            os.environ["HF_XET_HIGH_PERFORMANCE"] = prev_hp_env
         huggingface_hub.constants.HF_HUB_DISABLE_XET = prev_xet_const
 
     raise RuntimeError(f"Download failed for {model_size}: {last_exc}")
 
 
 class WhisperTranscriber:
-    """Thread-safe faster-whisper wrapper with automatic GPU->CPU fallback and VRAM unload."""
+    """Thread-safe Whisper wrapper supporting NVIDIA CUDA, AMD/Intel Vulkan GPU, and CPU."""
 
     def __init__(self) -> None:
         self._model: Optional[WhisperModel] = None
+        self._vulkan: Optional[VulkanWhisperServer] = None
         self._lock = threading.Lock()
         self._load_event = threading.Event()
         self._load_event.set()
@@ -334,7 +383,7 @@ class WhisperTranscriber:
 
     @property
     def is_loaded(self) -> bool:
-        return self._model is not None
+        return self._model is not None or (self._vulkan is not None and self._vulkan.is_running)
 
     @property
     def is_loading(self) -> bool:
@@ -346,7 +395,7 @@ class WhisperTranscriber:
 
     @property
     def is_sleeping(self) -> bool:
-        return self._has_loaded_once and self._model is None and not self._loading
+        return self._has_loaded_once and not self.is_loaded and not self._loading
 
     @property
     def backend_label(self) -> str:
@@ -354,15 +403,21 @@ class WhisperTranscriber:
             return t("backend_sleeping", model=self._model_size)
         if not self._active_device:
             return t("backend_not_loaded")
+        if self._active_device == "vulkan":
+            return f"{self._model_size} • Vulkan ({self._active_compute})"
         dev = "GPU (CUDA)" if self._active_device == "cuda" else "CPU"
         return f"{self._model_size} • {dev} ({self._active_compute})"
 
     def unload(self) -> bool:
-        """Release the Whisper model from GPU VRAM / RAM."""
+        """Release the Whisper model from GPU VRAM / RAM (supports CUDA, Vulkan, and CPU)."""
         with self._lock:
-            if self._model is None or self._loading or self._active_transcriptions > 0:
+            if not self.is_loaded or self._loading or self._active_transcriptions > 0:
                 return False
             self._model = None
+            vk = self._vulkan
+            self._vulkan = None
+        if vk is not None:
+            vk.stop()
         gc.collect()
         log.info("Whisper model unloaded from VRAM/RAM")
         return True
@@ -370,7 +425,7 @@ class WhisperTranscriber:
     def wait_until_loaded(self, timeout: float = 120.0) -> None:
         """Block until an in-flight load finishes; raises RuntimeError if load failed."""
         self._load_event.wait(timeout=timeout)
-        if self._model is None:
+        if not self.is_loaded:
             raise RuntimeError(self._last_load_error or t("err_model_not_loaded"))
 
     def _create_model(self, model_path_or_size: str, dev: str, ct: str, download_root: Optional[str]) -> WhisperModel:
@@ -406,7 +461,7 @@ class WhisperTranscriber:
         while True:
             with self._lock:
                 if (
-                    self._model is not None
+                    self.is_loaded
                     and self._model_size == model_size
                     and (device == "auto" or device == self._active_device)
                 ):
@@ -414,7 +469,7 @@ class WhisperTranscriber:
 
                 if self._loading:
                     wait_existing = True
-                elif waited_for_load and self._model is None and self._last_load_error:
+                elif waited_for_load and not self.is_loaded and self._last_load_error:
                     raise RuntimeError(self._last_load_error)
                 else:
                     wait_existing = False
@@ -422,15 +477,44 @@ class WhisperTranscriber:
                     self._last_load_error = None
                     self._load_event.clear()
                     self._model = None
+                    old_vk = self._vulkan
+                    self._vulkan = None
 
             if not wait_existing:
+                if old_vk is not None:
+                    old_vk.stop()
                 break
             waited_for_load = True
             self._load_event.wait(timeout=120.0)
 
         try:
             t0 = time.perf_counter()
-            wants_cuda = (device == "cuda") or (device == "auto" and (cuda_available() or nvidia_gpu_present()))
+            gpu_info = detect_gpus()
+            has_nv = cuda_available() or nvidia_gpu_present()
+            wants_vulkan = (device == "vulkan") or (
+                device == "auto"
+                and not has_nv
+                and gpu_info.has_vulkan
+                and gpu_info.has_non_nvidia_gpu
+            )
+
+            # Vulkan GPU path (AMD Radeon, Intel Arc / Iris, or user-selected Vulkan)
+            if wants_vulkan:
+                try:
+                    vk = VulkanWhisperServer()
+                    gpu_name = vk.start(model_size, on_progress=on_progress)
+                    with self._lock:
+                        self._vulkan = vk
+                        self._model_size = model_size
+                        self._active_device = "vulkan"
+                        self._active_compute = gpu_name
+                        self._has_loaded_once = True
+                    log.info("Loaded %s in %.2fs", self.backend_label, time.perf_counter() - t0)
+                    return self.backend_label
+                except Exception as vk_exc:
+                    log.warning("Vulkan GPU backend failed (%s); falling back to CPU", vk_exc)
+
+            wants_cuda = (device == "cuda") or (device == "auto" and has_nv)
             if wants_cuda and IS_FROZEN and not has_cuda_runtime_dlls():
                 ensure_cuda_runtime_dlls(on_status=on_status, on_progress=on_progress)
 
@@ -438,7 +522,8 @@ class WhisperTranscriber:
             use_cuda = (device == "cuda" and cuda_ready) or (device == "auto" and cuda_ready)
             attempts = []
             if use_cuda:
-                ct = compute_type if compute_type != "auto" else "float16"
+                default_ct = "int8_float16" if model_size in _INT8_PREFERRED_MODELS else "float16"
+                ct = compute_type if compute_type != "auto" else default_ct
                 attempts.append(("cuda", ct))
                 if ct != "int8_float16":
                     attempts.append(("cuda", "int8_float16"))
@@ -538,7 +623,8 @@ class WhisperTranscriber:
 
         with self._lock:
             model = self._model
-            if model is None:
+            vulkan = self._vulkan
+            if model is None and (vulkan is None or not vulkan.is_running):
                 raise RuntimeError(t("err_model_not_loaded"))
             self._active_transcriptions += 1
             beam = 2 if self._active_device == "cpu" else 3
@@ -547,6 +633,52 @@ class WhisperTranscriber:
             lang_mode = language or "auto"
             lang_arg = None if lang_mode in ("auto", "ru_en", "auto_all") else lang_mode
             prompt_arg = initial_prompt.strip() or None
+
+            # Vulkan whisper.cpp GPU backend path
+            if vulkan is not None and vulkan.is_running:
+                data = vulkan.infer(
+                    speech_audio,
+                    language=lang_arg,
+                    initial_prompt=prompt_arg or "",
+                )
+                detected_name = str(data.get("detected_language") or data.get("language") or "").strip().lower()
+                detected_prob = float(data.get("detected_language_probability") or 0.0)
+                raw_probs = data.get("language_probabilities") or data.get("language_probs")
+                all_probs = (
+                    [(str(k), float(v)) for k, v in raw_probs.items()]
+                    if isinstance(raw_probs, dict)
+                    else None
+                )
+                if lang_arg is None and detected_name:
+                    override = choose_fallback_language(
+                        detected_name,
+                        detected_prob if detected_prob > 0 else 0.5,
+                        all_probs,
+                        lang_mode,
+                        preferred_lang=resolve_priority_language(priority_language),
+                    )
+                    if override and override != detected_name:
+                        log.info(
+                            "Vulkan overriding low-confidence language '%s' (%.2f) -> '%s'",
+                            detected_name,
+                            detected_prob,
+                            override,
+                        )
+                        data = vulkan.infer(
+                            speech_audio,
+                            language=override,
+                            initial_prompt=prompt_arg or "",
+                        )
+                        detected_name = override
+
+                elapsed = time.perf_counter() - t0
+                cleaned = _clean_text(str(data.get("text") or ""), rms)
+                return TranscriptionResult(
+                    text=cleaned,
+                    language=detected_name or (lang_mode if lang_arg is not None else ""),
+                    elapsed_sec=elapsed,
+                    audio_sec=audio_sec,
+                )
 
             def _call(lang_code: Optional[str]):
                 return model.transcribe(
