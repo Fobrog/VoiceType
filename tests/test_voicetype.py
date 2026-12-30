@@ -529,6 +529,13 @@ class TestUI(unittest.TestCase):
         self.assertEqual(light_th.bg, THEME_PRESETS["light"]["bg"])
         self.assertIn("#F1F5F9", build_dark_style(100, theme=light_th))
 
+        obsidian_th = resolve_theme("obsidian")
+        self.assertFalse(obsidian_th.is_light)
+        self.assertEqual(obsidian_th.bg, "#09090B")
+        graphite_th = resolve_theme("graphite")
+        self.assertFalse(graphite_th.is_light)
+        self.assertEqual(graphite_th.bg, "#24262B")
+
         previews: list = []
         dlg = SettingsDialog(AppConfig(), "GPU")
         dlg.theme_preview_changed.connect(previews.append)

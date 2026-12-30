@@ -11,6 +11,8 @@ _HEX_RE = re.compile(r"^#?[0-9a-fA-F]{6}$")
 # Built-in curated theme presets (order shown in Settings dropdown)
 THEME_PRESET_ORDER: Tuple[str, ...] = (
     "midnight",
+    "obsidian",
+    "graphite",
     "emerald",
     "ocean",
     "crimson",
@@ -24,6 +26,18 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
         "accent": "#6366F1",
         "bg": "#111420",
         "text": "#F1F5F9",
+        "recording": "#EF4444",
+    },
+    "obsidian": {
+        "accent": "#E4E4E7",
+        "bg": "#09090B",
+        "text": "#F4F4F5",
+        "recording": "#EF4444",
+    },
+    "graphite": {
+        "accent": "#7C8594",
+        "bg": "#24262B",
+        "text": "#ECEEF2",
         "recording": "#EF4444",
     },
     "emerald": {
@@ -281,6 +295,8 @@ def theme_preset_choices(t_fn) -> List[Tuple[str, str]]:
     """Build localized (preset_key, label) choices for Settings."""
     mapping = [
         ("midnight", "theme_midnight"),
+        ("obsidian", "theme_obsidian"),
+        ("graphite", "theme_graphite"),
         ("emerald", "theme_emerald"),
         ("ocean", "theme_ocean"),
         ("crimson", "theme_crimson"),

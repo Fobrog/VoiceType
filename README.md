@@ -36,7 +36,7 @@
 | 🔊 **8 Pleasant Sound Packs + Custom `.wav` & Volume** | Mechanical *Thock*, *Soft Drop*, *Minimal Click*, *Warm Wood*, *Crystal Chime*, *Analog*, *Pop*, *Classic*, or your own `.wav` files with a **0–100% volume slider** and live preview |
 | ⌨️ **Hybrid Hotkey + Pre-Roll Buffer + Paste Last** | Hold to talk, **double-tap to lock** hands-free recording, **Esc** to cancel, **450 ms pre-roll** + **200 ms tail** so syllables are never clipped, and **`Ctrl+Alt+V`** to re-paste |
 | 📝 **Word Replacements, Filler Cleanup & Searchable History** | Clean vocal fillers, set global or per-app word replacements & per-app Auto-Enter, and search **7-day local dictation history** |
-| 🎨 **Modern Sidebar Settings + Custom Colors & Zoom** | Clean 6-tab sidebar layout, **7 color themes + 4 custom color pickers**, and live font zoom **80%–150%** (`A−` / `A+`) |
+| 🎨 **Modern Sidebar Settings + Custom Colors & Zoom** | Clean 6-tab sidebar layout, **9 color themes + 4 custom color pickers**, and live font zoom **80%–150%** (`A−` / `A+`) |
 | 🌍 **Keyboard-Layout Mode & 10 UI Languages** | Automatically matches your active Windows keyboard layout (`RU` → Russian, `EN` → English, 40+ layouts) or Priority Language |
 | 🎮 **0% Idle CPU, Smart VRAM Unload & Auto-Updates** | Frees GPU memory after 5 min idle for games, restores clipboard safely, auto-updates via GitHub, and uninstalls cleanly |
 
@@ -138,7 +138,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 | 🔊 **8 приятных наборов звуков + свой `.wav` и громкость** | Механический *Thock*, *Мягкая капля*, *Клик*, *Дерево*, *Перезвон*, *Аналог*, *Поп*, *Классика* или свой `.wav` с **ползунком громкости 0–100%** и прослушиванием |
 | ⌨️ **Гибридная клавиша + предзапись 450 мс + повтор вставки** | Удержание или **двойное нажатие для фиксации** без удержания, **`Esc`** для отмены, буфер **450 мс до нажатия + 200 мс хвост** и **`Ctrl+Alt+V`** для повторной вставки |
 | 📝 **Автозамены слов, чистка слов-паразитов и история с поиском** | Очистка *«эээ / ммм / uh / um»*, глобальные и привязанные к программам замены слов, Авто-Enter по приложениям и **окно истории с поиском (7 дней)** |
-| 🎨 **Современные Настройки с боковым меню, цветами и масштабом** | Аккуратные 6 вкладок без перегрузки, **7 готовых тем + 4 своих цвета** и масштаб шрифта **80%–150%** (`A−` / `A+`) |
+| 🎨 **Современные Настройки с боковым меню, цветами и масштабом** | Аккуратные 6 вкладок без перегрузки, **9 готовых тем + 4 своих цвета** и масштаб шрифта **80%–150%** (`A−` / `A+`) |
 | 🌍 **Язык по раскладке клавиатуры и 10 языков интерфейса** | Автоматически диктует на языке текущей раскладки Windows (`RU` → русский, `EN` → английский, 40+ раскладок) или через Приоритетный язык |
 | 🎮 **0% нагрузки в фоне, освобождение VRAM и автообновление** | Через 5 минут простоя освобождает видеопамять для игр, бережно восстанавливает буфер обмена, обновляется с GitHub и удаляется без мусора |
 
