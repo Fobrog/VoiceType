@@ -1,5 +1,5 @@
 """VoiceType — offline GPU voice typing for Windows."""
 
 APP_NAME = "VoiceType"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 GITHUB_REPO = "Fobrog/VoiceType"

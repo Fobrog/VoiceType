@@ -1,25 +1,25 @@
-"""Modern sidebar-navigated multilingual Settings dialog with live color themes, sounds & rules."""
+"""Modern frameless sidebar Settings dialog inspired by clean native desktop apps."""
 
 from __future__ import annotations
 
 import copy
+import datetime
 from typing import Optional
 
 import numpy as np
 import sounddevice as sd
 from pynput import keyboard as pynput_kb
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
-    QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
     QFileDialog,
-    QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -30,9 +30,8 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizeGrip,
     QSizePolicy,
-    QSlider,
-    QSpinBox,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -43,6 +42,7 @@ from PySide6.QtWidgets import (
 from voicetype import APP_NAME, APP_VERSION
 from voicetype.config import AppConfig
 from voicetype.core.audio import SOUND_THEMES, list_input_devices, preview_sound_theme
+from voicetype.core.history import DictationHistoryStore, HistoryEntry
 from voicetype.i18n import (
     get_language,
     priority_language_choices,
@@ -52,10 +52,12 @@ from voicetype.i18n import (
     ui_language_choices,
 )
 from voicetype.system.hotkeys import format_hotkey, key_to_token
-from voicetype.system.text_input import is_autostart_enabled
+from voicetype.system.text_input import is_autostart_enabled, set_clipboard_text
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
+from voicetype.ui.icons import make_app_icon, make_app_pixmap, make_line_icon, make_line_pixmap
 from voicetype.ui.theme import (
     DEFAULT_THEME_PRESET,
+    THEME_PRESET_ORDER,
     THEME_PRESETS,
     ThemePalette,
     contrast_text,
@@ -65,6 +67,15 @@ from voicetype.ui.theme import (
     theme_from_config,
     theme_preset_choices,
 )
+from voicetype.ui.widgets import (
+    ChevronComboBox,
+    SettingCard,
+    SettingRow,
+    SliderValueControl,
+    ThemeSwatchCard,
+    ToggleSwitch,
+)
+from voicetype.ui.window_chrome import FramelessDialog
 
 MIN_FONT_SCALE = 80
 MAX_FONT_SCALE = 150
@@ -79,24 +90,27 @@ def clamp_font_scale(scale_pct: int) -> int:
     return max(MIN_FONT_SCALE, min(MAX_FONT_SCALE, val))
 
 
+def _clean_lbl(i18n_key: str) -> str:
+    return t(i18n_key).rstrip(":：").strip()
+
+
 def build_dark_style(scale_pct: int = 100, theme: Optional[ThemePalette] = None) -> str:
     th = theme or resolve_theme()
     s = clamp_font_scale(scale_pct) / 100.0
     base_pt = round(9.4 * s, 1)
-    title_pt = round(13.5 * s, 1)
-    page_pt = round(12.0 * s, 1)
-    sec_pt = round(8.5 * s, 1)
-    sub_pt = round(8.3 * s, 1)
-    preset_pt = round(8.1 * s, 1)
-    cb_px = max(14, int(round(17 * s)))
-    in_min_h = max(18, int(round(20 * s)))
+    brand_pt = round(11.0 * s, 1)
+    page_pt = round(14.0 * s, 1)
+    sec_pt = round(8.8 * s, 1)
+    sub_pt = round(8.2 * s, 1)
+    pill_pt = round(8.4 * s, 1)
+    in_min_h = max(20, int(round(22 * s)))
     in_pad_v = max(4, int(round(5 * s)))
-    in_pad_h = max(7, int(round(10 * s)))
-    btn_pad_v = max(4, int(round(6 * s)))
-    btn_pad_h = max(9, int(round(12 * s)))
+    in_pad_h = max(9, int(round(11 * s)))
+    btn_pad_v = max(5, int(round(6 * s)))
+    btn_pad_h = max(10, int(round(13 * s)))
     pri_pad_v = max(6, int(round(7 * s)))
-    pri_pad_h = max(14, int(round(20 * s)))
-    bar_h = max(8, int(round(10 * s)))
+    pri_pad_h = max(15, int(round(20 * s)))
+    bar_h = max(6, int(round(7 * s)))
 
     return f"""
 QDialog {{
@@ -105,28 +119,48 @@ QDialog {{
     font-family: 'Segoe UI';
     font-size: {base_pt}pt;
 }}
+QFrame#WindowShell {{
+    background-color: {th.bg};
+    border: 1px solid {th.border_strong};
+}}
 QWidget#ScrollContent {{
     background-color: transparent;
 }}
 QFrame#Sidebar {{
-    background-color: {th.surface};
+    background-color: {th.sidebar_bg};
     border-right: 1px solid {th.border};
 }}
+QFrame#DragHeader {{
+    background-color: transparent;
+    border-bottom: 1px solid {th.divider};
+}}
 QFrame#FooterBar {{
-    background-color: {th.surface};
-    border-top: 1px solid {th.border};
+    background-color: {th.bg};
+    border-top: 1px solid {th.divider};
+}}
+QLineEdit#SidebarSearch {{
+    background-color: {th.input_bg};
+    color: {th.text};
+    border: 1px solid {th.border};
+    border-radius: 8px;
+    padding: 5px 10px;
+    min-height: {max(18, int(round(20 * s)))}px;
+    font-size: {sub_pt}pt;
+}}
+QLineEdit#SidebarSearch:focus {{
+    border-color: {th.accent};
 }}
 QListWidget#NavList {{
     background-color: transparent;
     border: none;
     outline: none;
-    padding: 4px 6px;
+    padding: 2px 0px;
     font-size: {base_pt}pt;
 }}
 QListWidget#NavList::item {{
     color: {th.text_muted};
-    padding: {max(7, int(round(9 * s)))}px {max(10, int(round(12 * s)))}px;
-    margin: 2px 0px;
+    padding: {max(7, int(round(8 * s)))}px {max(10, int(round(11 * s)))}px;
+    margin: 1px 0px;
     border-radius: 8px;
     font-weight: 500;
 }}
@@ -135,47 +169,51 @@ QListWidget#NavList::item:hover {{
     color: {th.text};
 }}
 QListWidget#NavList::item:selected {{
-    background-color: {th.accent};
-    color: {th.accent_fg};
+    background-color: {th.nav_active_bg};
+    color: {th.nav_active_fg};
     font-weight: 600;
 }}
 QListWidget#HistoryList {{
     background-color: {th.surface};
     border: 1px solid {th.border};
-    border-radius: 10px;
+    border-radius: 11px;
     padding: 6px;
     outline: none;
     color: {th.text};
     font-size: {base_pt}pt;
 }}
 QListWidget#HistoryList::item {{
-    background-color: {th.input_bg};
-    border: 1px solid {th.border};
-    border-radius: 8px;
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-bottom: 1px solid {th.divider};
+    border-radius: 7px;
     padding: 9px 11px;
     color: {th.text};
 }}
+QListWidget#HistoryList::item:hover {{
+    background-color: {th.btn_bg};
+}}
 QListWidget#HistoryList::item:selected {{
-    background-color: {th.accent_sel_bg};
-    border-color: {th.accent};
-    color: {th.accent_sel_fg};
+    background-color: {th.nav_active_bg};
+    border: 1px solid {th.accent};
+    color: {th.text};
 }}
 QTableWidget {{
-    background-color: {th.input_bg};
+    background-color: {th.surface};
     color: {th.text};
-    gridline-color: {th.border};
-    border: 1px solid {th.border_strong};
-    border-radius: 8px;
-    selection-background-color: {th.accent_sel_bg};
-    selection-color: {th.accent_sel_fg};
+    gridline-color: {th.divider};
+    border: 1px solid {th.border};
+    border-radius: 10px;
+    selection-background-color: {th.nav_active_bg};
+    selection-color: {th.text};
     font-size: {base_pt}pt;
 }}
 QHeaderView::section {{
-    background-color: {th.surface};
-    color: {th.text_muted};
+    background-color: {th.sidebar_bg};
+    color: {th.text_subtle};
     border: none;
     border-bottom: 1px solid {th.border};
-    padding: 6px 8px;
+    padding: 7px 10px;
     font-weight: 600;
     font-size: {sub_pt}pt;
 }}
@@ -185,13 +223,13 @@ QScrollArea {{
 }}
 QScrollBar:vertical {{
     background: transparent;
-    width: 8px;
-    margin: 2px 0px;
+    width: 7px;
+    margin: 4px 2px;
 }}
 QScrollBar::handle:vertical {{
     background: {th.scroll_handle};
     min-height: 28px;
-    border-radius: 4px;
+    border-radius: 3px;
 }}
 QScrollBar::handle:vertical:hover {{
     background: {th.accent};
@@ -199,49 +237,107 @@ QScrollBar::handle:vertical:hover {{
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
 }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: transparent;
+}}
 QLabel {{
     color: {th.text_muted};
     font-size: {base_pt}pt;
+    background: transparent;
+}}
+QLabel#BrandTitle {{
+    color: {th.text};
+    font-size: {brand_pt}pt;
+    font-weight: 700;
 }}
 QLabel#TitleLabel {{
     color: {th.text};
-    font-size: {title_pt}pt;
+    font-size: {page_pt}pt;
     font-weight: 700;
 }}
 QLabel#PageTitle {{
     color: {th.text};
     font-size: {page_pt}pt;
     font-weight: 700;
-    margin-bottom: 2px;
 }}
 QLabel#SectionLabel {{
-    color: {th.accent_light};
+    color: {th.text_subtle};
     font-size: {sec_pt}pt;
-    font-weight: 700;
+    font-weight: 600;
     margin-top: 6px;
+    margin-left: 2px;
+}}
+QLabel#RowTitle {{
+    color: {th.text};
+    font-size: {base_pt}pt;
+    font-weight: 500;
+}}
+QLabel#RowSub {{
+    color: {th.text_subtle};
+    font-size: {sub_pt}pt;
 }}
 QLabel#SubtleLabel {{
     color: {th.text_subtle};
     font-size: {sub_pt}pt;
 }}
+QLabel#StatusBadge {{
+    background-color: {th.input_bg};
+    color: {th.text_muted};
+    border: 1px solid {th.border};
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: {sub_pt}pt;
+    font-weight: 600;
+}}
+QLabel#ValueBadge {{
+    background-color: {th.input_bg};
+    color: {th.text};
+    border: 1px solid {th.border};
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: {sub_pt}pt;
+    font-weight: 600;
+}}
 QFrame#Card {{
     background-color: {th.surface};
     border: 1px solid {th.border};
-    border-radius: 10px;
+    border-radius: 12px;
 }}
-QComboBox, QLineEdit, QSpinBox {{
+QFrame#RowDivider {{
+    background-color: {th.divider};
+    border: none;
+    margin-left: 16px;
+    margin-right: 16px;
+}}
+QComboBox, QLineEdit {{
     background-color: {th.input_bg};
     color: {th.text};
-    border: 1px solid {th.border_strong};
-    border-radius: 6px;
+    border: 1px solid {th.border};
+    border-radius: 8px;
     padding: {in_pad_v}px {in_pad_h}px;
     min-height: {in_min_h}px;
     font-size: {base_pt}pt;
 }}
-QComboBox:hover, QLineEdit:hover, QSpinBox:hover {{
+QComboBox {{
+    padding-right: 26px;
+}}
+QComboBox::drop-down {{
+    border: none;
+    width: 24px;
+    background: transparent;
+}}
+QComboBox::down-arrow {{
+    image: none;
+    width: 0px;
+    height: 0px;
+}}
+QComboBox:hover, QLineEdit:hover {{
+    border-color: {th.border_strong};
+}}
+QComboBox:focus, QLineEdit:focus {{
     border-color: {th.accent};
 }}
-QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled {{
+QComboBox:disabled, QLineEdit:disabled {{
     background-color: {th.disabled_bg};
     color: {th.text_subtle};
     border-color: {th.border};
@@ -249,15 +345,18 @@ QComboBox:disabled, QLineEdit:disabled, QSpinBox:disabled {{
 QComboBox QAbstractItemView {{
     background-color: {th.surface};
     color: {th.text};
-    selection-background-color: {th.accent_sel_bg};
-    selection-color: {th.accent_sel_fg};
+    selection-background-color: {th.nav_active_bg};
+    selection-color: {th.text};
     border: 1px solid {th.border_strong};
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
     font-size: {base_pt}pt;
 }}
 QSlider::groove:horizontal {{
-    height: 6px;
+    height: 5px;
     background: {th.input_bg};
-    border: 1px solid {th.border_strong};
+    border: 1px solid {th.border};
     border-radius: 3px;
 }}
 QSlider::sub-page:horizontal {{
@@ -267,47 +366,65 @@ QSlider::sub-page:horizontal {{
 QSlider::handle:horizontal {{
     background: {th.text};
     border: 2px solid {th.accent};
-    width: 14px;
-    height: 14px;
-    margin: -5px 0px;
+    width: 12px;
+    height: 12px;
+    margin: -6px 0px;
     border-radius: 8px;
 }}
 QPushButton {{
     background-color: {th.btn_bg};
     color: {th.text};
-    border: 1px solid {th.border_strong};
-    border-radius: 7px;
+    border: 1px solid {th.border};
+    border-radius: 8px;
     padding: {btn_pad_v}px {btn_pad_h}px;
-    font-weight: 600;
+    font-weight: 500;
     font-size: {base_pt}pt;
 }}
 QPushButton:hover {{
     background-color: {th.btn_hover};
-    border-color: {th.accent};
+    border-color: {th.border_strong};
 }}
 QPushButton:disabled {{
     background-color: {th.btn_disabled_bg};
     color: {th.text_subtle};
     border-color: {th.border};
 }}
+QPushButton#KeycapBtn {{
+    background-color: {th.input_bg};
+    color: {th.text};
+    border: 1px solid {th.border_strong};
+    border-radius: 8px;
+    padding: 5px 14px;
+    font-weight: 600;
+    font-size: {base_pt}pt;
+}}
+QPushButton#KeycapBtn:hover {{
+    border-color: {th.accent};
+    background-color: {th.btn_hover};
+}}
 QPushButton#PrimaryBtn {{
     background-color: {th.accent};
-    border-color: {th.accent_light};
+    border: 1px solid {th.accent};
     color: {th.accent_fg};
+    font-weight: 600;
     padding: {pri_pad_v}px {pri_pad_h}px;
 }}
 QPushButton#PrimaryBtn:hover {{
     background-color: {th.accent_hover};
+    border-color: {th.accent_hover};
 }}
 QPushButton#CaptureActive {{
     background-color: {th.recording};
-    border-color: {th.recording};
+    border: 1px solid {th.recording};
     color: {contrast_text(th.recording)};
+    font-weight: 600;
+    padding: 5px 14px;
 }}
 QPushButton#DangerBtn {{
     background-color: {th.danger_bg};
-    border-color: {th.danger_border};
+    border: 1px solid {th.danger_border};
     color: {th.danger_text};
+    font-weight: 600;
 }}
 QPushButton#DangerBtn:hover {{
     background-color: {th.danger_hover_bg};
@@ -315,50 +432,81 @@ QPushButton#DangerBtn:hover {{
     color: #FFFFFF;
 }}
 QPushButton#PresetBtn {{
-    padding: 3px 9px;
-    font-size: {preset_pt}pt;
+    background-color: transparent;
+    border: 1px solid {th.border};
+    color: {th.text_muted};
+    padding: 4px 9px;
+    font-size: {pill_pt}pt;
     font-weight: 500;
-    border-radius: 5px;
+    border-radius: 7px;
+}}
+QPushButton#PresetBtn:hover {{
+    background-color: {th.btn_bg};
+    color: {th.text};
+    border-color: {th.border_strong};
+}}
+QPushButton#SoundChip {{
+    background-color: {th.input_bg};
+    border: 1px solid {th.border};
+    color: {th.text_muted};
+    padding: 7px 10px;
+    border-radius: 9px;
+    font-size: {pill_pt}pt;
+    font-weight: 500;
+}}
+QPushButton#SoundChip:hover {{
+    background-color: {th.btn_hover};
+    color: {th.text};
+}}
+QPushButton#SoundChip:checked {{
+    background-color: {th.nav_active_bg};
+    border: 1.5px solid {th.accent};
+    color: {th.text};
+    font-weight: 600;
 }}
 QPushButton#ZoomBtn {{
-    background-color: {th.btn_bg};
-    border: 1px solid {th.border_strong};
+    background-color: transparent;
+    border: 1px solid {th.border};
     border-radius: 6px;
-    padding: 3px 8px;
+    padding: 3px 7px;
     font-size: {sub_pt}pt;
     font-weight: 600;
-    color: {th.text};
+    color: {th.text_muted};
 }}
 QPushButton#ZoomBtn:hover {{
-    background-color: {th.btn_hover};
-    border-color: {th.accent};
-}}
-QCheckBox {{
-    spacing: 8px;
+    background-color: {th.btn_bg};
     color: {th.text};
-    font-size: {base_pt}pt;
+    border-color: {th.border_strong};
 }}
-QCheckBox::indicator {{
-    width: {cb_px}px;
-    height: {cb_px}px;
-    border-radius: 4px;
-    border: 1px solid {th.border_strong};
-    background: {th.input_bg};
+QPushButton#WinCtrlBtn {{
+    background-color: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 0px;
 }}
-QCheckBox::indicator:checked {{
-    background: {th.accent};
-    border-color: {th.accent_light};
+QPushButton#WinCtrlBtn:hover {{
+    background-color: {th.btn_hover};
+}}
+QPushButton#WinCloseBtn {{
+    background-color: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 0px;
+}}
+QPushButton#WinCloseBtn:hover {{
+    background-color: #EF4444;
 }}
 QProgressBar {{
     background-color: {th.input_bg};
-    border: 1px solid {th.border_strong};
-    border-radius: 5px;
-    height: {bar_h}px;
+    border: none;
+    border-radius: {bar_h // 2}px;
+    min-height: {bar_h}px;
+    max-height: {bar_h}px;
     text-align: center;
 }}
 QProgressBar::chunk {{
     background-color: {th.accent};
-    border-radius: 4px;
+    border-radius: {bar_h // 2}px;
 }}
 """
 
@@ -481,27 +629,8 @@ def _history_retention_list():
     ]
 
 
-def _make_combo() -> QComboBox:
-    """Create a QComboBox that NEVER overflows its layout width on long labels."""
-    cb = QComboBox()
-    cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-    cb.setMinimumContentsLength(14)
-    cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    return cb
-
-
-def _make_form(card: QFrame) -> QFormLayout:
-    form = QFormLayout(card)
-    form.setContentsMargins(16, 13, 16, 13)
-    form.setHorizontalSpacing(14)
-    form.setVerticalSpacing(10)
-    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
-    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    return form
-
-
-def _wrap_scroll_page(title_text: str) -> tuple[QWidget, QVBoxLayout]:
-    """Create a scrollable settings page with zero horizontal overflow."""
+def _wrap_scroll_page() -> tuple[QScrollArea, QVBoxLayout]:
+    """Create a clean vertically scrollable settings page with zero horizontal overflow."""
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -509,53 +638,61 @@ def _wrap_scroll_page(title_text: str) -> tuple[QWidget, QVBoxLayout]:
     content = QWidget()
     content.setObjectName("ScrollContent")
     lay = QVBoxLayout(content)
-    lay.setContentsMargins(20, 16, 20, 18)
+    lay.setContentsMargins(24, 14, 24, 22)
     lay.setSpacing(10)
-    hdr = QLabel(title_text)
-    hdr.setObjectName("PageTitle")
-    lay.addWidget(hdr)
     scroll.setWidget(content)
     return scroll, lay
 
 
-class UninstallConfirmDialog(QDialog):
-    """Confirmation dialog letting the user choose what to remove."""
+class UninstallConfirmDialog(FramelessDialog):
+    """Frameless confirmation dialog letting the user choose what to remove."""
 
     def __init__(self, parent=None, scale_pct: int = 100, theme: Optional[ThemePalette] = None) -> None:
-        super().__init__(parent)
+        super().__init__(parent, drag_height=48)
+        th = theme or resolve_theme()
         self.setWindowTitle(t("uninst_title", app=APP_NAME))
         self.setModal(True)
-        self.setMinimumWidth(int(round(420 * clamp_font_scale(scale_pct) / 100.0)))
-        self.setStyleSheet(build_dark_style(scale_pct, theme=theme))
+        self.setMinimumWidth(int(round(440 * clamp_font_scale(scale_pct) / 100.0)))
+        self.setStyleSheet(build_dark_style(scale_pct, theme=th))
+        self.set_chrome_theme(th)
 
         app_bytes, models_bytes = get_cleanup_sizes()
 
-        root = QVBoxLayout(self)
-        root.setSpacing(12)
-        root.setContentsMargins(18, 16, 18, 16)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        shell = QFrame()
+        shell.setObjectName("WindowShell")
+        outer.addWidget(shell)
 
+        root = QVBoxLayout(shell)
+        root.setSpacing(12)
+        root.setContentsMargins(20, 16, 20, 18)
+
+        hdr = QHBoxLayout()
         title = QLabel(t("uninst_heading", app=APP_NAME))
         title.setObjectName("TitleLabel")
-        root.addWidget(title)
+        close_btn = QPushButton()
+        close_btn.setObjectName("WinCloseBtn")
+        close_btn.setFixedSize(28, 28)
+        close_btn.setIcon(make_line_icon("close", th.text_muted, 14))
+        close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        close_btn.clicked.connect(self.reject)
+        hdr.addWidget(title, 1)
+        hdr.addWidget(close_btn)
+        root.addLayout(hdr)
 
         desc = QLabel(t("uninst_desc"))
         desc.setWordWrap(True)
         root.addWidget(desc)
 
-        card = QFrame()
-        card.setObjectName("Card")
-        v = QVBoxLayout(card)
-        v.setContentsMargins(14, 12, 14, 12)
-        v.setSpacing(8)
-
-        self.remove_app_cb = QCheckBox(t("uninst_rm_app", size=format_size(app_bytes)))
+        card = SettingCard()
+        self.remove_app_cb = ToggleSwitch(theme=th)
         self.remove_app_cb.setChecked(True)
-        v.addWidget(self.remove_app_cb)
+        card.add_row(SettingRow(t("uninst_rm_app", size=format_size(app_bytes)), self.remove_app_cb))
 
-        self.remove_models_cb = QCheckBox(t("uninst_rm_models", size=format_size(models_bytes)))
+        self.remove_models_cb = ToggleSwitch(theme=th)
         self.remove_models_cb.setChecked(True)
-        v.addWidget(self.remove_models_cb)
-
+        card.add_row(SettingRow(t("uninst_rm_models", size=format_size(models_bytes)), self.remove_models_cb))
         root.addWidget(card)
 
         note = QLabel(t("uninst_note"))
@@ -575,15 +712,26 @@ class UninstallConfirmDialog(QDialog):
         root.addLayout(btns)
 
 
-class SettingsDialog(QDialog):
-    """Modern sidebar Settings modal dialog with live theme preview, sound audition, and rules."""
+class SettingsDialog(FramelessDialog):
+    """Modern frameless sidebar Settings dialog with search, toggle switches, theme grid & live history."""
 
     config_saved = Signal(object)
     theme_preview_changed = Signal(object)
     uninstall_requested = Signal(bool, bool)
     check_updates_requested = Signal()
     open_history_requested = Signal()
+    paste_history_requested = Signal(str)
+    history_changed = Signal()
     _captured_hotkey_sig = Signal(str)
+
+    _TAB_META: list[tuple[str, str]] = [
+        ("sliders", "tab_general"),
+        ("palette", "tab_appearance"),
+        ("volume", "tab_sound"),
+        ("text", "tab_text"),
+        ("history", "tab_history"),
+        ("cpu", "tab_system"),
+    ]
 
     def __init__(
         self,
@@ -592,15 +740,18 @@ class SettingsDialog(QDialog):
         parent=None,
         *,
         history_count: int = 0,
+        history_store: Optional[DictationHistoryStore] = None,
     ) -> None:
-        super().__init__(parent)
+        super().__init__(parent, drag_height=54)
         self.setWindowTitle(t("settings_title", app=APP_NAME))
         self.setModal(True)
-        self.setSizeGripEnabled(True)
-        self.setMinimumSize(640, 460)
+        self.setMinimumSize(680, 480)
 
         self._config = copy.deepcopy(config)
+        self._backend_label = backend_label
+        self._history_store = history_store
         self._font_scale: int = clamp_font_scale(getattr(config, "ui_font_scale", 100))
+
         init_theme = theme_from_config(config)
         self._theme_preset: str = detect_matching_preset(
             init_theme.accent, init_theme.bg, init_theme.text, init_theme.recording
@@ -612,11 +763,20 @@ class SettingsDialog(QDialog):
             "recording": init_theme.recording,
         }
         self._theme: ThemePalette = init_theme
+        self.setWindowIcon(make_app_icon(init_theme.accent, init_theme.accent_fg))
+        self.set_chrome_theme(init_theme)
+
         self._color_btns: dict[str, QPushButton] = {}
+        self._theme_cards: dict[str, ThemeSwatchCard] = {}
+        self._sound_chips: dict[str, QPushButton] = {}
+        self._all_toggles: list[ToggleSwitch] = []
+        self._all_combos: list[ChevronComboBox] = []
+        self._all_cards: list[SettingCard] = []
+        self._page_rows: dict[int, list[SettingRow]] = {i: [] for i in range(6)}
 
         self._hotkey_value: str = config.hotkey
         self._paste_last_value: str = getattr(config, "paste_last_hotkey", "ctrl+alt+v") or ""
-        self._capturing_target: Optional[str] = None  # "main" or "paste_last"
+        self._capturing_target: Optional[str] = None
         self._capture_listener: Optional[pynput_kb.Listener] = None
         self._capture_pressed: set[str] = set()
         self._capture_best: set[str] = set()
@@ -625,55 +785,65 @@ class SettingsDialog(QDialog):
         self._test_level: float = 0.0
         self._captured_hotkey_sig.connect(self._finish_hotkey_capture)
 
-        # Root layout: [ Sidebar | Stacked Pages ] + Bottom Footer
-        root_v = QVBoxLayout(self)
-        root_v.setContentsMargins(0, 0, 0, 0)
-        root_v.setSpacing(0)
+        # Frameless outer shell (crisp 1px border + native Windows 11 rounded corners)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        body_h = QHBoxLayout()
+        self._shell = QFrame()
+        self._shell.setObjectName("WindowShell")
+        outer.addWidget(self._shell)
+
+        body_h = QHBoxLayout(self._shell)
         body_h.setContentsMargins(0, 0, 0, 0)
         body_h.setSpacing(0)
 
         # --- Left Navigation Sidebar ---
         self._sidebar = QFrame()
         self._sidebar.setObjectName("Sidebar")
-        self._sidebar.setFixedWidth(196)
+        self._sidebar.setFixedWidth(212)
         sb_v = QVBoxLayout(self._sidebar)
-        sb_v.setContentsMargins(10, 14, 10, 12)
-        sb_v.setSpacing(8)
+        sb_v.setContentsMargins(12, 14, 12, 12)
+        sb_v.setSpacing(10)
 
-        brand = QLabel(f"🎙 {APP_NAME}")
-        brand.setObjectName("TitleLabel")
-        brand.setContentsMargins(6, 0, 4, 0)
-        sb_v.addWidget(brand)
+        # Brand header (crisp custom squircle icon + VoiceType — no emoji, no top stripe!)
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(4, 2, 4, 2)
+        brand_row.setSpacing(9)
+        self._brand_icon_lbl = QLabel()
+        self._brand_icon_lbl.setFixedSize(24, 24)
+        self._brand_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        brand_lbl = QLabel(APP_NAME)
+        brand_lbl.setObjectName("BrandTitle")
+        brand_row.addWidget(self._brand_icon_lbl)
+        brand_row.addWidget(brand_lbl)
+        brand_row.addStretch(1)
+        sb_v.addLayout(brand_row)
 
-        ver_lbl = QLabel(f"v{APP_VERSION}")
-        ver_lbl.setObjectName("SubtleLabel")
-        ver_lbl.setContentsMargins(6, 0, 4, 4)
-        sb_v.addWidget(ver_lbl)
+        # Quick settings search (Ctrl+K, just like Hex)
+        self._search_edit = QLineEdit()
+        self._search_edit.setObjectName("SidebarSearch")
+        self._search_edit.setPlaceholderText(f"{t('search_settings')}  Ctrl+K")
+        self._search_edit.setClearButtonEnabled(True)
+        self._search_edit.textChanged.connect(self._on_search_changed)
+        sb_v.addWidget(self._search_edit)
 
+        # Sidebar nav with crisp monochrome vector line icons
         self._nav = QListWidget()
         self._nav.setObjectName("NavList")
+        self._nav.setIconSize(QSize(16, 16))
         self._nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        for icon_str, key in [
-            ("⌨️", "tab_controls"),
-            ("🧠", "tab_speech"),
-            ("✨", "tab_appearance"),
-            ("🔊", "tab_audio"),
-            ("📝", "tab_text"),
-            ("📜", "tab_history"),
-        ]:
-            self._nav.addItem(QListWidgetItem(f"{icon_str}  {t(key)}"))
+        for _icon_name, i18n_key in self._TAB_META:
+            item = QListWidgetItem(f"  {t(i18n_key)}")
+            self._nav.addItem(item)
         sb_v.addWidget(self._nav, 1)
 
-        # Compact backend status pill at sidebar bottom
-        backend_lbl = QLabel(backend_label)
-        backend_lbl.setObjectName("SubtleLabel")
-        backend_lbl.setWordWrap(True)
-        backend_lbl.setContentsMargins(6, 4, 6, 2)
-        sb_v.addWidget(backend_lbl)
+        # Quiet version + compact zoom controls at sidebar bottom
+        ver_lbl = QLabel(f"v{APP_VERSION}")
+        ver_lbl.setObjectName("SubtleLabel")
+        ver_lbl.setContentsMargins(4, 2, 4, 0)
+        sb_v.addWidget(ver_lbl)
 
-        # Compact font scale bar at sidebar bottom
         zoom_row = QHBoxLayout()
         zoom_row.setSpacing(4)
         self._zoom_out_btn = QPushButton("A−")
@@ -701,255 +871,357 @@ class SettingsDialog(QDialog):
 
         body_h.addWidget(self._sidebar)
 
-        # --- Right Stacked Pages ---
+        # --- Right Main Column: Seamless Top Header + Stacked Pages + Slim Footer ---
+        right_col = QVBoxLayout()
+        right_col.setContentsMargins(0, 0, 0, 0)
+        right_col.setSpacing(0)
+
+        # Seamless integrated top header (draggable, clean page title + minimal window controls)
+        self._header = QFrame()
+        self._header.setObjectName("DragHeader")
+        self._header.setFixedHeight(52)
+        hdr_lay = QHBoxLayout(self._header)
+        hdr_lay.setContentsMargins(24, 0, 12, 0)
+        hdr_lay.setSpacing(6)
+
+        self._page_title_lbl = QLabel(t(self._TAB_META[0][1]))
+        self._page_title_lbl.setObjectName("PageTitle")
+        hdr_lay.addWidget(self._page_title_lbl)
+        hdr_lay.addStretch(1)
+
+        self._min_btn = QPushButton()
+        self._min_btn.setObjectName("WinCtrlBtn")
+        self._min_btn.setFixedSize(30, 30)
+        self._min_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._min_btn.clicked.connect(self.showMinimized)
+
+        self._close_btn = QPushButton()
+        self._close_btn.setObjectName("WinCloseBtn")
+        self._close_btn.setFixedSize(30, 30)
+        self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._close_btn.clicked.connect(self.reject)
+
+        hdr_lay.addWidget(self._min_btn)
+        hdr_lay.addWidget(self._close_btn)
+        right_col.addWidget(self._header)
+
+        # Stacked content pages
         self._pages = QStackedWidget()
-        self._pages.addWidget(self._build_controls_page(config))
-        self._pages.addWidget(self._build_speech_page(config))
+        self._pages.addWidget(self._build_general_page(config))
         self._pages.addWidget(self._build_appearance_page(config))
-        self._pages.addWidget(self._build_audio_page(config))
+        self._pages.addWidget(self._build_sound_page(config))
         self._pages.addWidget(self._build_text_page(config))
         self._pages.addWidget(self._build_history_page(config, history_count))
-        body_h.addWidget(self._pages, 1)
+        self._pages.addWidget(self._build_system_page(config))
+        right_col.addWidget(self._pages, 1)
 
-        self._nav.currentRowChanged.connect(self._pages.setCurrentIndex)
+        self._nav.currentRowChanged.connect(self._on_nav_changed)
         self._nav.setCurrentRow(0)
 
-        root_v.addLayout(body_h, 1)
-
-        # --- Pinned Footer Bar ---
+        # Clean slim footer (right column only — zero alarming red button clutter!)
         footer = QFrame()
         footer.setObjectName("FooterBar")
         btn_row = QHBoxLayout(footer)
-        btn_row.setContentsMargins(16, 10, 16, 10)
+        btn_row.setContentsMargins(24, 10, 14, 10)
         btn_row.setSpacing(8)
-        uninstall_btn = QPushButton(t("btn_uninstall"))
-        uninstall_btn.setObjectName("DangerBtn")
-        uninstall_btn.clicked.connect(self._on_uninstall_clicked)
-        update_btn = QPushButton(t("btn_updates"))
-        update_btn.clicked.connect(self.check_updates_requested.emit)
-        btn_row.addWidget(uninstall_btn)
-        btn_row.addWidget(update_btn)
-        btn_row.addStretch(1)
+
+        hint_footer = QLabel(t("hint_esc_cancel"))
+        hint_footer.setObjectName("SubtleLabel")
+        hint_footer.setWordWrap(True)
+        btn_row.addWidget(hint_footer, 1)
+
         cancel_btn = QPushButton(t("btn_cancel"))
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(self.reject)
         save_btn = QPushButton(t("btn_save"))
         save_btn.setObjectName("PrimaryBtn")
+        save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.clicked.connect(self._on_save)
+        grip = QSizeGrip(self)
+        grip.setFixedSize(14, 14)
+
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
-        root_v.addWidget(footer)
+        btn_row.addWidget(grip, 0, Qt.AlignmentFlag.AlignBottom)
+        right_col.addWidget(footer)
 
-        # Keyboard zoom shortcuts
+        body_h.addLayout(right_col, 1)
+
+        # Shortcuts
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self._focus_search)
         QShortcut(QKeySequence("Ctrl++"), self, activated=lambda: self.change_font_scale(FONT_SCALE_STEP))
         QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self.change_font_scale(FONT_SCALE_STEP))
         QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self.change_font_scale(-FONT_SCALE_STEP))
         QShortcut(QKeySequence("Ctrl+0"), self, activated=lambda: self.set_font_scale(100))
 
-        # Populate language-aware model list after both Appearance & Speech widgets exist
+        # Populate language-filtered models after both Appearance & General combos exist
         self._populate_models(selected_model=config.model_size, preserve_selected=True)
+        self._update_status_banner()
 
         self._apply_font_scale(adjust_window=False)
         self._apply_initial_geometry()
+        self._nav.setFocus()
 
         self._meter_timer = QTimer(self)
         self._meter_timer.setInterval(40)
         self._meter_timer.timeout.connect(self._update_mic_bar)
 
-    # --- Page 1: Controls & System ---
+    # --- Widget Factories ---
 
-    def _build_controls_page(self, config: AppConfig) -> QWidget:
-        page, lay = _wrap_scroll_page(f"⌨️  {t('tab_controls')}")
+    def _new_combo(self, width: int = 320) -> ChevronComboBox:
+        cb = ChevronComboBox(theme=self._theme)
+        cb.setFixedWidth(width)
+        cb._base_width = width  # type: ignore[attr-defined]
+        self._all_combos.append(cb)
+        return cb
 
-        sec1 = QLabel(t("sec_controls"))
-        sec1.setObjectName("SectionLabel")
-        lay.addWidget(sec1)
+    def _new_toggle(self, checked: bool) -> ToggleSwitch:
+        sw = ToggleSwitch(theme=self._theme)
+        sw.setChecked(bool(checked))
+        self._all_toggles.append(sw)
+        return sw
 
-        card1 = QFrame()
-        card1.setObjectName("Card")
-        form1 = _make_form(card1)
+    def _new_card(self) -> SettingCard:
+        card = SettingCard()
+        self._all_cards.append(card)
+        return card
 
-        hk_row = QHBoxLayout()
+    def _add_row(
+        self,
+        page_idx: int,
+        card: SettingCard,
+        title: str,
+        control: QWidget,
+        *,
+        subtitle: str = "",
+        icon_name: str = "",
+        search_tags: str = "",
+    ) -> SettingRow:
+        row = SettingRow(
+            title,
+            control,
+            subtitle=subtitle,
+            icon_name=icon_name,
+            search_tags=search_tags,
+        )
+        card.add_row(row)
+        self._page_rows[page_idx].append(row)
+        return row
+
+    def _make_section_lbl(self, text: str) -> QLabel:
+        lbl = QLabel(text)
+        lbl.setObjectName("SectionLabel")
+        return lbl
+
+    # --- Page 0: General (Hex-style essentials up front!) ---
+
+    def _build_general_page(self, config: AppConfig) -> QWidget:
+        page, lay = _wrap_scroll_page()
+
+        # Status banner card (just like Hex's clean status card at top)
+        status_card = self._new_card()
+        status_inner = QWidget()
+        st_h = QHBoxLayout(status_inner)
+        st_h.setContentsMargins(16, 13, 16, 13)
+        st_h.setSpacing(12)
+
+        dot = QLabel("●")
+        dot.setStyleSheet("color: #10B981; font-size: 11pt;")
+        dot.setFixedWidth(16)
+        st_text = QVBoxLayout()
+        st_text.setContentsMargins(0, 0, 0, 0)
+        st_text.setSpacing(2)
+        self._status_title_lbl = QLabel(t("status_card_title"))
+        self._status_title_lbl.setObjectName("RowTitle")
+        self._status_sub_lbl = QLabel("")
+        self._status_sub_lbl.setObjectName("RowSub")
+        self._status_sub_lbl.setWordWrap(True)
+        st_text.addWidget(self._status_title_lbl)
+        st_text.addWidget(self._status_sub_lbl)
+
+        self._backend_badge = QLabel(self._backend_label)
+        self._backend_badge.setObjectName("StatusBadge")
+
+        st_h.addWidget(dot, 0, Qt.AlignmentFlag.AlignVCenter)
+        st_h.addLayout(st_text, 1)
+        st_h.addWidget(self._backend_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        status_card.add_row(status_inner)
+        lay.addWidget(status_card)
+
+        # Core Dictation card (Hotkey, Trigger Mode, Language, Priority Language, Speech Model)
+        lay.addWidget(self._make_section_lbl(t("sec_dictation")))
+        dict_card = self._new_card()
+
+        hk_box = QWidget()
+        hk_row = QHBoxLayout(hk_box)
+        hk_row.setContentsMargins(0, 0, 0, 0)
         hk_row.setSpacing(6)
-        self._hotkey_btn = QPushButton(format_hotkey(self._hotkey_value))
-        self._hotkey_btn.setMinimumWidth(160)
-        self._hotkey_btn.clicked.connect(lambda: self._toggle_hotkey_capture("main"))
-        hk_row.addWidget(self._hotkey_btn)
         for token, label in [
-            ("ctrl_r", t("key_ctrl_r")),
-            ("alt_r", t("key_alt_r")),
+            ("ctrl_r", "R.Ctrl"),
+            ("alt_r", "R.Alt"),
             ("f9", "F9"),
         ]:
             b = QPushButton(label)
             b.setObjectName("PresetBtn")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda checked=False, tok=token: self._set_hotkey(tok))
             hk_row.addWidget(b)
-        hk_row.addStretch(1)
-        form1.addRow(t("lbl_hotkey"), hk_row)
+        self._hotkey_btn = QPushButton(format_hotkey(self._hotkey_value))
+        self._hotkey_btn.setObjectName("KeycapBtn")
+        self._hotkey_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hotkey_btn.setMinimumWidth(116)
+        self._hotkey_btn.clicked.connect(lambda: self._toggle_hotkey_capture("main"))
+        hk_row.addWidget(self._hotkey_btn)
+        self._add_row(
+            0,
+            dict_card,
+            _clean_lbl("lbl_hotkey"),
+            hk_box,
+            icon_name="keyboard",
+            search_tags="hotkey shortcut key ctrl alt",
+        )
 
-        self._mode_combo = _make_combo()
+        self._mode_combo = self._new_combo(330)
         for val, label in _modes_list():
             self._mode_combo.addItem(label, val)
         self._select_combo_data(self._mode_combo, config.trigger_mode)
-        form1.addRow(t("lbl_mode"), self._mode_combo)
+        self._mode_combo.currentIndexChanged.connect(self._update_status_banner)
+        self._add_row(
+            0,
+            dict_card,
+            _clean_lbl("lbl_mode"),
+            self._mode_combo,
+            icon_name="mode",
+            search_tags="hold toggle hybrid trigger",
+        )
 
-        pl_row = QHBoxLayout()
-        pl_row.setSpacing(6)
-        self._paste_last_btn = QPushButton(format_hotkey(self._paste_last_value))
-        self._paste_last_btn.setMinimumWidth(160)
-        self._paste_last_btn.clicked.connect(lambda: self._toggle_hotkey_capture("paste_last"))
-        clear_pl_btn = QPushButton(t("btn_clear_hk"))
-        clear_pl_btn.setObjectName("PresetBtn")
-        clear_pl_btn.clicked.connect(self._clear_paste_last_hotkey)
-        pl_row.addWidget(self._paste_last_btn)
-        pl_row.addWidget(clear_pl_btn)
-        pl_row.addStretch(1)
-        form1.addRow(t("lbl_paste_last_hk"), pl_row)
-
-        hint_lbl = QLabel(t("hint_esc_cancel"))
-        hint_lbl.setObjectName("SubtleLabel")
-        hint_lbl.setWordWrap(True)
-        form1.addRow("", hint_lbl)
-
-        lay.addWidget(card1)
-
-        # Timing & Insertion card
-        sec2 = QLabel(t("sec_system"))
-        sec2.setObjectName("SectionLabel")
-        lay.addWidget(sec2)
-
-        card2 = QFrame()
-        card2.setObjectName("Card")
-        v2 = QVBoxLayout(card2)
-        v2.setContentsMargins(16, 12, 16, 12)
-        v2.setSpacing(8)
-
-        timing_row = QHBoxLayout()
-        timing_row.setSpacing(8)
-        timing_row.addWidget(QLabel(t("lbl_preroll")))
-        self._preroll_spin = QSpinBox()
-        self._preroll_spin.setRange(0, 1000)
-        self._preroll_spin.setSingleStep(50)
-        self._preroll_spin.setSuffix(" ms")
-        self._preroll_spin.setFixedWidth(112)
-        self._preroll_spin.setValue(int(getattr(config, "audio_preroll_ms", 450)))
-        timing_row.addWidget(self._preroll_spin)
-
-        timing_row.addSpacing(8)
-        timing_row.addWidget(QLabel(t("lbl_tail")))
-        self._tail_spin = QSpinBox()
-        self._tail_spin.setRange(0, 500)
-        self._tail_spin.setSingleStep(50)
-        self._tail_spin.setSuffix(" ms")
-        self._tail_spin.setFixedWidth(112)
-        self._tail_spin.setValue(int(getattr(config, "audio_tail_ms", 200)))
-        timing_row.addWidget(self._tail_spin)
-        timing_row.addStretch(1)
-        v2.addLayout(timing_row)
-
-        self._keep_mic_warm_cb = QCheckBox(t("cb_keep_mic_warm"))
-        self._keep_mic_warm_cb.setChecked(bool(getattr(config, "keep_mic_warm", True)))
-        v2.addWidget(self._keep_mic_warm_cb)
-
-        self._auto_enter_cb = QCheckBox(t("cb_auto_enter"))
-        self._auto_enter_cb.setChecked(config.auto_enter)
-        v2.addWidget(self._auto_enter_cb)
-
-        self._trailing_space_cb = QCheckBox(t("cb_trailing_space"))
-        self._trailing_space_cb.setChecked(config.trailing_space)
-        v2.addWidget(self._trailing_space_cb)
-
-        self._restore_clip_cb = QCheckBox(t("cb_restore_clip"))
-        self._restore_clip_cb.setChecked(config.restore_clipboard)
-        v2.addWidget(self._restore_clip_cb)
-
-        self._autostart_cb = QCheckBox(t("cb_autostart"))
-        self._autostart_cb.setChecked(is_autostart_enabled())
-        v2.addWidget(self._autostart_cb)
-
-        self._updates_cb = QCheckBox(t("cb_updates"))
-        self._updates_cb.setChecked(config.auto_check_updates)
-        v2.addWidget(self._updates_cb)
-
-        lay.addWidget(card2)
-        lay.addStretch(1)
-        return page
-
-    # --- Page 2: Speech & Models ---
-
-    def _build_speech_page(self, config: AppConfig) -> QWidget:
-        page, lay = _wrap_scroll_page(f"🧠  {t('tab_speech')}")
-
-        sec = QLabel(t("sec_whisper"))
-        sec.setObjectName("SectionLabel")
-        lay.addWidget(sec)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        form = _make_form(card)
-
-        self._model_combo = _make_combo()
-        form.addRow(t("lbl_model"), self._model_combo)
-
-        self._device_combo = _make_combo()
-        for val, label in _devices_list():
-            self._device_combo.addItem(label, val)
-        self._select_combo_data(self._device_combo, config.device)
-        form.addRow(t("lbl_device"), self._device_combo)
-
-        self._lang_combo = _make_combo()
+        self._lang_combo = self._new_combo(330)
         self._populate_speech_languages(
             ui_lang=config.ui_language or "auto",
             selected_code=config.language,
             preserve_selected=True,
         )
         self._lang_combo.currentIndexChanged.connect(self._on_speech_language_changed)
-        form.addRow(t("lbl_speech_lang"), self._lang_combo)
+        self._add_row(
+            0,
+            dict_card,
+            _clean_lbl("lbl_speech_lang"),
+            self._lang_combo,
+            icon_name="globe",
+            search_tags="language speech keyboard layout russian english",
+        )
 
-        self._prio_lang_combo = _make_combo()
+        self._prio_lang_combo = self._new_combo(330)
         for val, label in priority_language_choices():
             self._prio_lang_combo.addItem(label, val)
         self._select_combo_data(self._prio_lang_combo, config.priority_language or "auto")
         self._prio_lang_combo.currentIndexChanged.connect(self._on_priority_language_changed)
         self._sync_priority_lang_enabled()
-        form.addRow(t("lbl_priority_lang"), self._prio_lang_combo)
+        self._prio_row = self._add_row(
+            0,
+            dict_card,
+            _clean_lbl("lbl_priority_lang"),
+            self._prio_lang_combo,
+            icon_name="globe",
+            search_tags="priority fallback language",
+        )
 
-        self._prompt_edit = QLineEdit(config.initial_prompt)
-        self._prompt_edit.setPlaceholderText(t("placeholder_prompt"))
-        form.addRow(t("lbl_prompt"), self._prompt_edit)
+        self._model_combo = self._new_combo(330)
+        self._add_row(
+            0,
+            dict_card,
+            _clean_lbl("lbl_model"),
+            self._model_combo,
+            icon_name="sparkles",
+            search_tags="whisper gigaam parakeet model ai onnx",
+        )
+        lay.addWidget(dict_card)
 
-        self._idle_unload_combo = _make_combo()
-        for mins, label in _idle_unload_list():
-            self._idle_unload_combo.addItem(label, mins)
-        self._select_combo_data(self._idle_unload_combo, config.idle_unload_minutes)
-        form.addRow(t("lbl_idle_unload"), self._idle_unload_combo)
+        # Microphone card right on General (just like Hex's Sound/Mic section!)
+        lay.addWidget(self._make_section_lbl(t("sec_mic").capitalize()))
+        mic_card = self._new_card()
 
-        lay.addWidget(card)
+        mic_box = QWidget()
+        mic_row = QHBoxLayout(mic_box)
+        mic_row.setContentsMargins(0, 0, 0, 0)
+        mic_row.setSpacing(6)
+        self._mic_combo = self._new_combo(292)
+        self._populate_mics()
+        self._refresh_mic_btn = QPushButton()
+        self._refresh_mic_btn.setFixedSize(32, 32)
+        self._refresh_mic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._refresh_mic_btn.setToolTip(t("tip_refresh_mics"))
+        self._refresh_mic_btn.clicked.connect(self._populate_mics)
+        mic_row.addWidget(self._mic_combo, 1)
+        mic_row.addWidget(self._refresh_mic_btn)
+        self._add_row(
+            0,
+            mic_card,
+            _clean_lbl("lbl_input_dev"),
+            mic_box,
+            icon_name="mic",
+            search_tags="microphone input audio device",
+        )
+
+        test_box = QWidget()
+        test_row = QHBoxLayout(test_box)
+        test_row.setContentsMargins(0, 0, 0, 0)
+        test_row.setSpacing(10)
+        self._mic_bar = QProgressBar()
+        self._mic_bar.setRange(0, 100)
+        self._mic_bar.setValue(0)
+        self._mic_bar.setTextVisible(False)
+        self._mic_bar.setFixedWidth(180)
+        self._mic_test_btn = QPushButton(t("btn_test"))
+        self._mic_test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._mic_test_btn.setFixedWidth(100)
+        self._mic_test_btn.clicked.connect(self._toggle_mic_test)
+        test_row.addWidget(self._mic_bar)
+        test_row.addWidget(self._mic_test_btn)
+        self._add_row(
+            0,
+            mic_card,
+            _clean_lbl("lbl_sound_lvl"),
+            test_box,
+            icon_name="wave",
+            search_tags="microphone test level meter",
+        )
+
+        lay.addWidget(mic_card)
         lay.addStretch(1)
         return page
 
-    # --- Page 3: Appearance, Colors & HUD ---
+    # --- Page 1: Appearance, Interactive Theme Grid & HUD ---
 
     def _build_appearance_page(self, config: AppConfig) -> QWidget:
-        page, lay = _wrap_scroll_page(f"✨  {t('tab_appearance')}")
+        page, lay = _wrap_scroll_page()
 
-        sec1 = QLabel(t("sec_appearance"))
-        sec1.setObjectName("SectionLabel")
-        lay.addWidget(sec1)
+        lay.addWidget(self._make_section_lbl(t("sec_appearance").capitalize()))
+        theme_card = self._new_card()
 
-        card1 = QFrame()
-        card1.setObjectName("Card")
-        form1 = _make_form(card1)
+        # Visual 3x3 Theme Swatch Grid
+        swatch_container = QWidget()
+        sg_v = QVBoxLayout(swatch_container)
+        sg_v.setContentsMargins(16, 12, 16, 12)
+        sg_v.setSpacing(10)
 
-        self._ui_lang_combo = _make_combo()
-        for val, label in ui_language_choices():
-            self._ui_lang_combo.addItem(label, val)
-        self._select_combo_data(self._ui_lang_combo, config.ui_language or "auto")
-        self._ui_lang_combo.currentIndexChanged.connect(self._on_ui_language_changed)
-        form1.addRow(t("lbl_ui_lang"), self._ui_lang_combo)
+        grid = QGridLayout()
+        grid.setSpacing(8)
+        for idx, preset_key in enumerate(THEME_PRESET_ORDER):
+            short_lbl = t(f"theme_{preset_key}").split(" (")[0].strip()
+            card_btn = ThemeSwatchCard(preset_key, short_lbl)
+            card_btn.clicked.connect(lambda checked=False, k=preset_key: self.apply_theme_preset(k))
+            self._theme_cards[preset_key] = card_btn
+            grid.addWidget(card_btn, idx // 3, idx % 3)
+        sg_v.addLayout(grid)
+        theme_card.add_row(swatch_container)
 
-        theme_row = QHBoxLayout()
-        theme_row.setSpacing(6)
-        self._theme_combo = _make_combo()
+        # Synced Preset Dropdown + Reset
+        preset_box = QWidget()
+        preset_row = QHBoxLayout(preset_box)
+        preset_row.setContentsMargins(0, 0, 0, 0)
+        preset_row.setSpacing(6)
+        self._theme_combo = self._new_combo(245)
         for val, label in theme_preset_choices(t):
             self._theme_combo.addItem(label, val)
         self._select_combo_data(self._theme_combo, self._theme_preset)
@@ -958,11 +1230,21 @@ class SettingsDialog(QDialog):
         self._reset_colors_btn.setObjectName("PresetBtn")
         self._reset_colors_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._reset_colors_btn.clicked.connect(self._reset_theme_colors)
-        theme_row.addWidget(self._theme_combo, 1)
-        theme_row.addWidget(self._reset_colors_btn)
-        form1.addRow(t("lbl_theme_preset"), theme_row)
+        preset_row.addWidget(self._theme_combo, 1)
+        preset_row.addWidget(self._reset_colors_btn)
+        self._add_row(
+            1,
+            theme_card,
+            _clean_lbl("lbl_theme_preset"),
+            preset_box,
+            icon_name="palette",
+            search_tags="theme dark light obsidian graphite color",
+        )
 
-        swatches_row = QHBoxLayout()
+        # 4 Custom Color Pills
+        swatches_box = QWidget()
+        swatches_row = QHBoxLayout(swatches_box)
+        swatches_row.setContentsMargins(0, 0, 0, 0)
         swatches_row.setSpacing(6)
         for key, lbl_key in [
             ("accent", "color_accent"),
@@ -975,98 +1257,151 @@ class SettingsDialog(QDialog):
             btn.clicked.connect(lambda checked=False, k=key, lk=lbl_key: self._pick_custom_color(k, t(lk)))
             self._color_btns[key] = btn
             swatches_row.addWidget(btn)
-        form1.addRow(t("lbl_custom_colors"), swatches_row)
+        self._add_row(
+            1,
+            theme_card,
+            _clean_lbl("lbl_custom_colors"),
+            swatches_box,
+            icon_name="palette",
+            search_tags="custom hex color accent background",
+        )
+        lay.addWidget(theme_card)
 
-        lay.addWidget(card1)
+        # Floating HUD card
+        lay.addWidget(self._make_section_lbl(t("sec_hud").capitalize()))
+        hud_card = self._new_card()
 
-        sec2 = QLabel(t("sec_hud"))
-        sec2.setObjectName("SectionLabel")
-        lay.addWidget(sec2)
-
-        card2 = QFrame()
-        card2.setObjectName("Card")
-        form2 = _make_form(card2)
-
-        self._floating_mode_combo = _make_combo()
+        self._floating_mode_combo = self._new_combo(330)
         for val, label in _floating_modes_list():
             self._floating_mode_combo.addItem(label, val)
         cur_fmode = config.floating_mode or ("always" if config.show_floating_button else "hidden")
         self._select_combo_data(self._floating_mode_combo, cur_fmode)
-        form2.addRow(t("lbl_floating"), self._floating_mode_combo)
+        self._add_row(
+            1,
+            hud_card,
+            _clean_lbl("lbl_floating"),
+            self._floating_mode_combo,
+            icon_name="monitor",
+            search_tags="floating button pill overlay hud",
+        )
 
-        self._hud_anim_combo = _make_combo()
+        self._hud_anim_combo = self._new_combo(330)
         for val, label in _hud_animations_list():
             self._hud_anim_combo.addItem(label, val)
         self._select_combo_data(self._hud_anim_combo, getattr(config, "hud_animation", "dot_scope") or "dot_scope")
-        form2.addRow(t("lbl_hud_anim"), self._hud_anim_combo)
+        self._add_row(
+            1,
+            hud_card,
+            _clean_lbl("lbl_hud_anim"),
+            self._hud_anim_combo,
+            icon_name="wave",
+            search_tags="animation dot scope wave bars visualizer",
+        )
 
-        self._hud_pos_combo = _make_combo()
+        self._hud_pos_combo = self._new_combo(330)
         for val, label in _hud_positions_list():
             self._hud_pos_combo.addItem(label, val)
         self._select_combo_data(self._hud_pos_combo, getattr(config, "hud_position", "bottom") or "bottom")
-        form2.addRow(t("lbl_hud_pos"), self._hud_pos_combo)
+        self._add_row(
+            1,
+            hud_card,
+            _clean_lbl("lbl_hud_pos"),
+            self._hud_pos_combo,
+            icon_name="monitor",
+            search_tags="position top bottom cursor screen",
+        )
+        lay.addWidget(hud_card)
 
-        lay.addWidget(card2)
+        # Interface card (UI Language + Font Scale)
+        ui_card = self._new_card()
+        self._ui_lang_combo = self._new_combo(260)
+        for val, label in ui_language_choices():
+            self._ui_lang_combo.addItem(label, val)
+        self._select_combo_data(self._ui_lang_combo, config.ui_language or "auto")
+        self._ui_lang_combo.currentIndexChanged.connect(self._on_ui_language_changed)
+        self._add_row(
+            1,
+            ui_card,
+            _clean_lbl("lbl_ui_lang"),
+            self._ui_lang_combo,
+            icon_name="globe",
+            search_tags="interface language ui locale",
+        )
+
+        scale_box = QWidget()
+        scale_h = QHBoxLayout(scale_box)
+        scale_h.setContentsMargins(0, 0, 0, 0)
+        scale_h.setSpacing(6)
+        b_dec = QPushButton("A−")
+        b_dec.setObjectName("PresetBtn")
+        b_dec.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_dec.clicked.connect(lambda: self.change_font_scale(-FONT_SCALE_STEP))
+        self._scale_val_lbl = QLabel(f"{self._font_scale}%")
+        self._scale_val_lbl.setObjectName("ValueBadge")
+        self._scale_val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._scale_val_lbl.setMinimumWidth(52)
+        b_inc = QPushButton("A+")
+        b_inc.setObjectName("PresetBtn")
+        b_inc.setCursor(Qt.CursorShape.PointingHandCursor)
+        b_inc.clicked.connect(lambda: self.change_font_scale(FONT_SCALE_STEP))
+        scale_h.addWidget(b_dec)
+        scale_h.addWidget(self._scale_val_lbl)
+        scale_h.addWidget(b_inc)
+        self._add_row(
+            1,
+            ui_card,
+            t("lbl_font_scale"),
+            scale_box,
+            icon_name="text",
+            search_tags="font scale zoom size",
+        )
+        lay.addWidget(ui_card)
         lay.addStretch(1)
         return page
 
-    # --- Page 4: Sound Cues & Microphone ---
+    # --- Page 2: Sound Studio ---
 
-    def _build_audio_page(self, config: AppConfig) -> QWidget:
-        page, lay = _wrap_scroll_page(f"🔊  {t('tab_audio')}")
+    def _build_sound_page(self, config: AppConfig) -> QWidget:
+        page, lay = _wrap_scroll_page()
 
-        sec1 = QLabel(t("sec_mic"))
-        sec1.setObjectName("SectionLabel")
-        lay.addWidget(sec1)
+        lay.addWidget(self._make_section_lbl(t("sec_sounds").capitalize()))
+        self._sound_card = self._new_card()
 
-        card1 = QFrame()
-        card1.setObjectName("Card")
-        form1 = _make_form(card1)
-
-        mic_row = QHBoxLayout()
-        mic_row.setSpacing(6)
-        self._mic_combo = _make_combo()
-        self._populate_mics()
-        self._refresh_mic_btn = QPushButton("↻")
-        self._refresh_mic_btn.setFixedWidth(36)
-        self._refresh_mic_btn.setToolTip(t("tip_refresh_mics"))
-        self._refresh_mic_btn.clicked.connect(self._populate_mics)
-        mic_row.addWidget(self._mic_combo, 1)
-        mic_row.addWidget(self._refresh_mic_btn)
-        form1.addRow(t("lbl_input_dev"), mic_row)
-
-        test_row = QHBoxLayout()
-        test_row.setSpacing(8)
-        self._mic_bar = QProgressBar()
-        self._mic_bar.setRange(0, 100)
-        self._mic_bar.setValue(0)
-        self._mic_bar.setTextVisible(False)
-        self._mic_test_btn = QPushButton(t("btn_test"))
-        self._mic_test_btn.setFixedWidth(104)
-        self._mic_test_btn.clicked.connect(self._toggle_mic_test)
-        test_row.addWidget(self._mic_bar, 1)
-        test_row.addWidget(self._mic_test_btn)
-        form1.addRow(t("lbl_sound_lvl"), test_row)
-
-        lay.addWidget(card1)
-
-        # Sound cues customization card
-        sec2 = QLabel(t("sec_sounds"))
-        sec2.setObjectName("SectionLabel")
-        lay.addWidget(sec2)
-
-        card2 = QFrame()
-        card2.setObjectName("Card")
-        form2 = _make_form(card2)
-
-        self._sounds_cb = QCheckBox(t("cb_sounds"))
-        self._sounds_cb.setChecked(config.sound_effects)
+        self._sounds_cb = self._new_toggle(config.sound_effects)
         self._sounds_cb.toggled.connect(self._sync_sound_controls_enabled)
-        form2.addRow("", self._sounds_cb)
+        self._add_row(
+            2,
+            self._sound_card,
+            t("cb_sounds"),
+            self._sounds_cb,
+            icon_name="volume",
+            search_tags="sound audio beep cue effects",
+        )
 
-        snd_row = QHBoxLayout()
+        self._sound_vol_ctrl = SliderValueControl(
+            0,
+            100,
+            max(0, min(100, int(getattr(config, "sound_volume", 65)))),
+            step=5,
+            suffix="%",
+            slider_width=170,
+        )
+        self._sound_vol_slider = self._sound_vol_ctrl.slider
+        self._add_row(
+            2,
+            self._sound_card,
+            _clean_lbl("lbl_sound_vol"),
+            self._sound_vol_ctrl,
+            icon_name="volume",
+            search_tags="volume loudness",
+        )
+
+        # Sound pack selector + Preview button
+        snd_box = QWidget()
+        snd_row = QHBoxLayout(snd_box)
+        snd_row.setContentsMargins(0, 0, 0, 0)
         snd_row.setSpacing(6)
-        self._sound_theme_combo = _make_combo()
+        self._sound_theme_combo = self._new_combo(255)
         for val, label in _sound_themes_list():
             self._sound_theme_combo.addItem(label, val)
         self._select_combo_data(self._sound_theme_combo, getattr(config, "sound_theme", "thock") or "thock")
@@ -1077,85 +1412,174 @@ class SettingsDialog(QDialog):
         self._sound_preview_btn.clicked.connect(self._preview_current_sound)
         snd_row.addWidget(self._sound_theme_combo, 1)
         snd_row.addWidget(self._sound_preview_btn)
-        form2.addRow(t("lbl_sound_theme"), snd_row)
+        self._add_row(
+            2,
+            self._sound_card,
+            _clean_lbl("lbl_sound_theme"),
+            snd_box,
+            icon_name="wave",
+            search_tags="sound pack thock chime click wood pop analog",
+        )
 
-        vol_row = QHBoxLayout()
-        vol_row.setSpacing(10)
-        self._sound_vol_slider = QSlider(Qt.Orientation.Horizontal)
-        self._sound_vol_slider.setRange(0, 100)
-        self._sound_vol_slider.setSingleStep(5)
-        self._sound_vol_slider.setValue(max(0, min(100, int(getattr(config, "sound_volume", 65)))))
-        self._sound_vol_lbl = QLabel(f"{self._sound_vol_slider.value()}%")
-        self._sound_vol_lbl.setMinimumWidth(38)
-        self._sound_vol_slider.valueChanged.connect(lambda v: self._sound_vol_lbl.setText(f"{v}%"))
-        vol_row.addWidget(self._sound_vol_slider, 1)
-        vol_row.addWidget(self._sound_vol_lbl)
-        form2.addRow(t("lbl_sound_vol"), vol_row)
+        # Interactive Sound Pack Grid (click any chip to select AND preview instantly!)
+        chips_wrap = QWidget()
+        chips_grid = QGridLayout(chips_wrap)
+        chips_grid.setContentsMargins(16, 12, 16, 12)
+        chips_grid.setSpacing(8)
+        cur_snd = getattr(config, "sound_theme", "thock") or "thock"
+        for idx, snd_key in enumerate(SOUND_THEMES):
+            short_name = t(f"snd_{snd_key}").split(" — ")[0].strip()
+            chip = QPushButton(short_name)
+            chip.setObjectName("SoundChip")
+            chip.setCheckable(True)
+            chip.setChecked(snd_key == cur_snd)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda checked=False, k=snd_key: self._select_sound_chip(k))
+            self._sound_chips[snd_key] = chip
+            chips_grid.addWidget(chip, idx // 3, idx % 3)
+        self._sound_card.add_row(chips_wrap)
 
-        # Custom .wav pickers (enabled when sound_theme == "custom")
+        # Custom .wav rows (shown cleanly when "custom" pack is chosen)
         self._custom_start_edit = QLineEdit(getattr(config, "custom_start_sound", "") or "")
-        self._custom_start_browse = QPushButton(t("btn_browse"))
-        self._custom_start_browse.setObjectName("PresetBtn")
-        self._custom_start_browse.clicked.connect(lambda: self._browse_wav(self._custom_start_edit))
-        cs_row = QHBoxLayout()
-        cs_row.setSpacing(6)
-        cs_row.addWidget(self._custom_start_edit, 1)
-        cs_row.addWidget(self._custom_start_browse)
-        self._custom_start_row_w = QWidget()
-        self._custom_start_row_w.setLayout(cs_row)
-        cs_row.setContentsMargins(0, 0, 0, 0)
-        self._custom_start_lbl = QLabel(t("lbl_custom_start_wav"))
-        form2.addRow(self._custom_start_lbl, self._custom_start_row_w)
+        self._custom_start_edit.setMinimumWidth(190)
+        cs_browse = QPushButton(t("btn_browse"))
+        cs_browse.setObjectName("PresetBtn")
+        cs_browse.setCursor(Qt.CursorShape.PointingHandCursor)
+        cs_browse.clicked.connect(lambda: self._browse_wav(self._custom_start_edit))
+        cs_box = QWidget()
+        cs_h = QHBoxLayout(cs_box)
+        cs_h.setContentsMargins(0, 0, 0, 0)
+        cs_h.setSpacing(6)
+        cs_h.addWidget(self._custom_start_edit, 1)
+        cs_h.addWidget(cs_browse)
+        self._custom_start_row = self._add_row(
+            2,
+            self._sound_card,
+            _clean_lbl("lbl_custom_start_wav"),
+            cs_box,
+            icon_name="volume",
+            search_tags="custom wav start sound file",
+        )
 
         self._custom_stop_edit = QLineEdit(getattr(config, "custom_stop_sound", "") or "")
-        self._custom_stop_browse = QPushButton(t("btn_browse"))
-        self._custom_stop_browse.setObjectName("PresetBtn")
-        self._custom_stop_browse.clicked.connect(lambda: self._browse_wav(self._custom_stop_edit))
-        ce_row = QHBoxLayout()
-        ce_row.setSpacing(6)
-        ce_row.addWidget(self._custom_stop_edit, 1)
-        ce_row.addWidget(self._custom_stop_browse)
-        self._custom_stop_row_w = QWidget()
-        self._custom_stop_row_w.setLayout(ce_row)
-        ce_row.setContentsMargins(0, 0, 0, 0)
-        self._custom_stop_lbl = QLabel(t("lbl_custom_stop_wav"))
-        form2.addRow(self._custom_stop_lbl, self._custom_stop_row_w)
+        self._custom_stop_edit.setMinimumWidth(190)
+        ce_browse = QPushButton(t("btn_browse"))
+        ce_browse.setObjectName("PresetBtn")
+        ce_browse.setCursor(Qt.CursorShape.PointingHandCursor)
+        ce_browse.clicked.connect(lambda: self._browse_wav(self._custom_stop_edit))
+        ce_box = QWidget()
+        ce_h = QHBoxLayout(ce_box)
+        ce_h.setContentsMargins(0, 0, 0, 0)
+        ce_h.setSpacing(6)
+        ce_h.addWidget(self._custom_stop_edit, 1)
+        ce_h.addWidget(ce_browse)
+        self._custom_stop_row = self._add_row(
+            2,
+            self._sound_card,
+            _clean_lbl("lbl_custom_stop_wav"),
+            ce_box,
+            icon_name="volume",
+            search_tags="custom wav stop sound file",
+        )
 
         self._sync_sound_controls_enabled()
-        lay.addWidget(card2)
+        lay.addWidget(self._sound_card)
         lay.addStretch(1)
         return page
 
-    # --- Page 5: Text Cleanup & Word Replacements ---
+    # --- Page 3: Text Output & Replacements ---
 
     def _build_text_page(self, config: AppConfig) -> QWidget:
-        page, lay = _wrap_scroll_page(f"📝  {t('tab_text')}")
+        page, lay = _wrap_scroll_page()
 
-        sec1 = QLabel(t("sec_text_rules"))
-        sec1.setObjectName("SectionLabel")
-        lay.addWidget(sec1)
+        lay.addWidget(self._make_section_lbl(t("sec_output")))
+        out_card = self._new_card()
 
-        card1 = QFrame()
-        card1.setObjectName("Card")
-        form1 = _make_form(card1)
-
-        self._clean_fillers_cb = QCheckBox(t("cb_clean_fillers"))
-        self._clean_fillers_cb.setChecked(bool(getattr(config, "clean_filler_words", False)))
-        form1.addRow("", self._clean_fillers_cb)
+        self._auto_enter_cb = self._new_toggle(config.auto_enter)
+        self._add_row(
+            3,
+            out_card,
+            t("cb_auto_enter"),
+            self._auto_enter_cb,
+            subtitle=t("sub_auto_enter"),
+            icon_name="enter",
+            search_tags="enter send message auto",
+        )
 
         self._auto_enter_apps_edit = QLineEdit(getattr(config, "auto_enter_apps", "") or "")
         self._auto_enter_apps_edit.setPlaceholderText(t("placeholder_auto_enter_apps"))
-        form1.addRow(t("lbl_auto_enter_apps"), self._auto_enter_apps_edit)
-        lay.addWidget(card1)
+        self._auto_enter_apps_edit.setFixedWidth(250)
+        self._add_row(
+            3,
+            out_card,
+            _clean_lbl("lbl_auto_enter_apps"),
+            self._auto_enter_apps_edit,
+            icon_name="enter",
+            search_tags="telegram discord apps auto enter",
+        )
 
-        sec2 = QLabel(t("sec_replacements"))
-        sec2.setObjectName("SectionLabel")
-        lay.addWidget(sec2)
+        self._trailing_space_cb = self._new_toggle(config.trailing_space)
+        self._add_row(
+            3,
+            out_card,
+            t("cb_trailing_space"),
+            self._trailing_space_cb,
+            icon_name="text",
+            search_tags="space trailing",
+        )
 
-        card2 = QFrame()
-        card2.setObjectName("Card")
-        v2 = QVBoxLayout(card2)
-        v2.setContentsMargins(14, 12, 14, 12)
+        self._clean_fillers_cb = self._new_toggle(bool(getattr(config, "clean_filler_words", False)))
+        self._add_row(
+            3,
+            out_card,
+            t("cb_clean_fillers"),
+            self._clean_fillers_cb,
+            subtitle=t("sub_clean_fillers"),
+            icon_name="sparkles",
+            search_tags="filler words uh um cleanup",
+        )
+
+        self._restore_clip_cb = self._new_toggle(config.restore_clipboard)
+        self._add_row(
+            3,
+            out_card,
+            t("cb_restore_clip"),
+            self._restore_clip_cb,
+            subtitle=t("sub_restore_clip"),
+            icon_name="clipboard",
+            search_tags="clipboard paste restore",
+        )
+
+        pl_box = QWidget()
+        pl_row = QHBoxLayout(pl_box)
+        pl_row.setContentsMargins(0, 0, 0, 0)
+        pl_row.setSpacing(6)
+        self._paste_last_btn = QPushButton(format_hotkey(self._paste_last_value))
+        self._paste_last_btn.setObjectName("KeycapBtn")
+        self._paste_last_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._paste_last_btn.setMinimumWidth(130)
+        self._paste_last_btn.clicked.connect(lambda: self._toggle_hotkey_capture("paste_last"))
+        clear_pl_btn = QPushButton(t("btn_clear_hk"))
+        clear_pl_btn.setObjectName("PresetBtn")
+        clear_pl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_pl_btn.clicked.connect(self._clear_paste_last_hotkey)
+        pl_row.addWidget(self._paste_last_btn)
+        pl_row.addWidget(clear_pl_btn)
+        self._add_row(
+            3,
+            out_card,
+            _clean_lbl("lbl_paste_last_hk"),
+            pl_box,
+            icon_name="keyboard",
+            search_tags="paste last phrase hotkey ctrl alt v",
+        )
+        lay.addWidget(out_card)
+
+        lay.addWidget(self._make_section_lbl(t("sec_replacements").capitalize()))
+        repl_card = self._new_card()
+        repl_wrap = QWidget()
+        v2 = QVBoxLayout(repl_wrap)
+        v2.setContentsMargins(16, 12, 16, 12)
         v2.setSpacing(8)
 
         self._repl_table = QTableWidget(0, 3)
@@ -1166,7 +1590,7 @@ class SettingsDialog(QDialog):
         self._repl_table.setColumnWidth(2, 130)
         self._repl_table.verticalHeader().setVisible(False)
         self._repl_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self._repl_table.setMinimumHeight(170)
+        self._repl_table.setMinimumHeight(150)
 
         for rule in getattr(config, "word_replacements", None) or []:
             if isinstance(rule, dict):
@@ -1181,9 +1605,11 @@ class SettingsDialog(QDialog):
         tbtns.setSpacing(8)
         add_btn = QPushButton(t("btn_add_rule"))
         add_btn.setObjectName("PresetBtn")
+        add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_btn.clicked.connect(lambda: self._add_replacement_row("", "", ""))
         del_btn = QPushButton(t("btn_del_rule"))
         del_btn.setObjectName("PresetBtn")
+        del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         del_btn.clicked.connect(self._remove_selected_replacement_row)
         tbtns.addWidget(add_btn)
         tbtns.addWidget(del_btn)
@@ -1194,64 +1620,382 @@ class SettingsDialog(QDialog):
         hint.setObjectName("SubtleLabel")
         hint.setWordWrap(True)
         v2.addWidget(hint)
-
-        lay.addWidget(card2)
+        repl_card.add_row(repl_wrap)
+        lay.addWidget(repl_card)
         lay.addStretch(1)
         return page
 
-    # --- Page 6: Dictation History ---
+    # --- Page 4: Embedded Live Searchable History (Hex-style!) ---
 
     def _build_history_page(self, config: AppConfig, history_count: int) -> QWidget:
-        page, lay = _wrap_scroll_page(f"📜  {t('tab_history')}")
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 14, 24, 18)
+        lay.setSpacing(10)
 
-        sec = QLabel(t("sec_history"))
-        sec.setObjectName("SectionLabel")
-        lay.addWidget(sec)
-
-        card = QFrame()
-        card.setObjectName("Card")
-        form = _make_form(card)
-
-        self._hist_retention_combo = _make_combo()
+        ret_card = self._new_card()
+        self._hist_retention_combo = self._new_combo(240)
         for days, label in _history_retention_list():
             self._hist_retention_combo.addItem(label, days)
         self._select_combo_data(self._hist_retention_combo, int(getattr(config, "history_retention_days", 7)))
-        form.addRow(t("lbl_hist_retention"), self._hist_retention_combo)
+        self._add_row(
+            4,
+            ret_card,
+            _clean_lbl("lbl_hist_retention"),
+            self._hist_retention_combo,
+            icon_name="history",
+            search_tags="history retention days storage",
+        )
+        lay.addWidget(ret_card)
 
-        count_lbl = QLabel(t("lbl_hist_count", n=history_count))
-        count_lbl.setObjectName("SubtleLabel")
-        form.addRow("", count_lbl)
+        # Embedded live history browser when store is connected
+        self._hist_search = QLineEdit()
+        self._hist_search.setPlaceholderText(t("hist_search_placeholder"))
+        self._hist_search.setClearButtonEnabled(True)
+        self._hist_search.textChanged.connect(self._refresh_embedded_history)
+        lay.addWidget(self._hist_search)
 
-        open_hist_btn = QPushButton(f"🔍  {t('btn_open_history')}")
-        open_hist_btn.setObjectName("PrimaryBtn")
-        open_hist_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_hist_btn.clicked.connect(self.open_history_requested.emit)
-        row_b = QHBoxLayout()
-        row_b.addWidget(open_hist_btn)
-        row_b.addStretch(1)
-        form.addRow("", row_b)
+        self._hist_list = QListWidget()
+        self._hist_list.setObjectName("HistoryList")
+        self._hist_list.setWordWrap(True)
+        self._hist_list.setSpacing(2)
+        self._hist_list.itemDoubleClicked.connect(self._on_hist_paste_clicked)
+        self._hist_list.currentRowChanged.connect(self._sync_embedded_hist_buttons)
+        lay.addWidget(self._hist_list, 1)
 
-        lay.addWidget(card)
+        self._hist_empty_lbl = QLabel(t("hist_empty"))
+        self._hist_empty_lbl.setObjectName("SubtleLabel")
+        self._hist_empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self._hist_empty_lbl)
+
+        hbar = QHBoxLayout()
+        hbar.setSpacing(8)
+        self._hist_count_lbl = QLabel(t("lbl_hist_count", n=history_count))
+        self._hist_count_lbl.setObjectName("SubtleLabel")
+        hbar.addWidget(self._hist_count_lbl)
+        hbar.addStretch(1)
+
+        self._hist_clear_btn = QPushButton(t("hist_btn_clear"))
+        self._hist_clear_btn.setObjectName("PresetBtn")
+        self._hist_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hist_clear_btn.clicked.connect(self._on_hist_clear_clicked)
+        self._hist_del_btn = QPushButton(t("hist_btn_delete"))
+        self._hist_del_btn.setObjectName("PresetBtn")
+        self._hist_del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hist_del_btn.clicked.connect(self._on_hist_delete_clicked)
+        self._hist_copy_btn = QPushButton(t("hist_btn_copy"))
+        self._hist_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hist_copy_btn.clicked.connect(self._on_hist_copy_clicked)
+        self._hist_paste_btn = QPushButton(t("hist_btn_paste"))
+        self._hist_paste_btn.setObjectName("PrimaryBtn")
+        self._hist_paste_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._hist_paste_btn.clicked.connect(self._on_hist_paste_clicked)
+
+        hbar.addWidget(self._hist_clear_btn)
+        hbar.addWidget(self._hist_del_btn)
+        hbar.addWidget(self._hist_copy_btn)
+        hbar.addWidget(self._hist_paste_btn)
+        lay.addLayout(hbar)
+
+        self._refresh_embedded_history()
+        return page
+
+    # --- Page 5: System, Engine & Maintenance ---
+
+    def _build_system_page(self, config: AppConfig) -> QWidget:
+        page, lay = _wrap_scroll_page()
+
+        # AI Engine card
+        lay.addWidget(self._make_section_lbl(t("tab_speech")))
+        eng_card = self._new_card()
+
+        self._device_combo = self._new_combo(330)
+        for val, label in _devices_list():
+            self._device_combo.addItem(label, val)
+        self._select_combo_data(self._device_combo, config.device)
+        self._add_row(
+            5,
+            eng_card,
+            _clean_lbl("lbl_device"),
+            self._device_combo,
+            icon_name="cpu",
+            search_tags="gpu cuda vulkan cpu nvidia amd intel device",
+        )
+
+        self._idle_unload_combo = self._new_combo(330)
+        for mins, label in _idle_unload_list():
+            self._idle_unload_combo.addItem(label, mins)
+        self._select_combo_data(self._idle_unload_combo, config.idle_unload_minutes)
+        self._add_row(
+            5,
+            eng_card,
+            _clean_lbl("lbl_idle_unload"),
+            self._idle_unload_combo,
+            icon_name="cpu",
+            search_tags="vram memory unload sleep idle",
+        )
+
+        self._prompt_edit = QLineEdit(config.initial_prompt)
+        self._prompt_edit.setPlaceholderText(t("placeholder_prompt"))
+        self._prompt_edit.setFixedWidth(280)
+        self._add_row(
+            5,
+            eng_card,
+            _clean_lbl("lbl_prompt"),
+            self._prompt_edit,
+            icon_name="text",
+            search_tags="vocabulary prompt names terms dictionary",
+        )
+        lay.addWidget(eng_card)
+
+        # Recording Buffer card (clean sliders instead of invisible-arrow QSpinBox!)
+        lay.addWidget(self._make_section_lbl(t("sec_buffer")))
+        buf_card = self._new_card()
+
+        self._keep_mic_warm_cb = self._new_toggle(bool(getattr(config, "keep_mic_warm", True)))
+        self._add_row(
+            5,
+            buf_card,
+            t("cb_keep_mic_warm"),
+            self._keep_mic_warm_cb,
+            subtitle=t("sub_keep_warm"),
+            icon_name="mic",
+            search_tags="warm microphone ring buffer first syllable",
+        )
+
+        self._preroll_ctrl = SliderValueControl(
+            0,
+            1000,
+            int(getattr(config, "audio_preroll_ms", 450)),
+            step=50,
+            suffix=" ms",
+            slider_width=155,
+        )
+        self._add_row(
+            5,
+            buf_card,
+            _clean_lbl("lbl_preroll"),
+            self._preroll_ctrl,
+            subtitle=t("sub_preroll"),
+            icon_name="wave",
+            search_tags="preroll buffer ms",
+        )
+
+        self._tail_ctrl = SliderValueControl(
+            0,
+            500,
+            int(getattr(config, "audio_tail_ms", 200)),
+            step=50,
+            suffix=" ms",
+            slider_width=155,
+        )
+        self._add_row(
+            5,
+            buf_card,
+            _clean_lbl("lbl_tail"),
+            self._tail_ctrl,
+            subtitle=t("sub_tail"),
+            icon_name="wave",
+            search_tags="tail release ms",
+        )
+        lay.addWidget(buf_card)
+
+        # Windows & Maintenance card
+        lay.addWidget(self._make_section_lbl(t("sec_maintenance")))
+        sys_card = self._new_card()
+
+        self._autostart_cb = self._new_toggle(is_autostart_enabled())
+        self._add_row(
+            5,
+            sys_card,
+            t("cb_autostart"),
+            self._autostart_cb,
+            subtitle=t("sub_autostart"),
+            icon_name="monitor",
+            search_tags="windows startup autostart login",
+        )
+
+        self._updates_cb = self._new_toggle(config.auto_check_updates)
+        self._add_row(
+            5,
+            sys_card,
+            t("cb_updates"),
+            self._updates_cb,
+            subtitle=t("sub_updates"),
+            icon_name="update",
+            search_tags="updates github auto check",
+        )
+
+        update_btn = QPushButton(t("btn_check_now"))
+        update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        update_btn.clicked.connect(self.check_updates_requested.emit)
+        self._add_row(
+            5,
+            sys_card,
+            t("lbl_updates_row"),
+            update_btn,
+            subtitle=f"{APP_NAME} v{APP_VERSION}",
+            icon_name="update",
+            search_tags="check update version github",
+        )
+
+        uninstall_btn = QPushButton(t("btn_uninstall"))
+        uninstall_btn.setObjectName("DangerBtn")
+        uninstall_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        uninstall_btn.clicked.connect(self._on_uninstall_clicked)
+        self._add_row(
+            5,
+            sys_card,
+            t("lbl_uninstall_row"),
+            uninstall_btn,
+            subtitle=t("sub_uninstall_row"),
+            icon_name="trash",
+            search_tags="uninstall remove delete app",
+        )
+        lay.addWidget(sys_card)
         lay.addStretch(1)
         return page
+
+    # --- Navigation, Status Banner & Search ---
+
+    def _on_nav_changed(self, idx: int) -> None:
+        if 0 <= idx < len(self._TAB_META):
+            self._pages.setCurrentIndex(idx)
+            self._page_title_lbl.setText(t(self._TAB_META[idx][1]))
+            self._refresh_nav_icons()
+            if idx == 4:
+                self._refresh_embedded_history()
+
+    def _focus_search(self) -> None:
+        self._search_edit.setFocus()
+        self._search_edit.selectAll()
+
+    def _on_search_changed(self, query: str) -> None:
+        q = (query or "").strip().lower()
+        first_matching_tab: Optional[int] = None
+        for tab_idx, rows in self._page_rows.items():
+            tab_has_match = False
+            for r in rows:
+                matched = r.matches_query(q)
+                # Keep custom WAV rows hidden unless custom sound pack is active
+                if r in (getattr(self, "_custom_start_row", None), getattr(self, "_custom_stop_row", None)):
+                    matched = matched and (self._sound_theme_combo.currentData() == "custom")
+                r.setVisible(matched)
+                if matched:
+                    tab_has_match = True
+            if q and tab_has_match and first_matching_tab is None:
+                first_matching_tab = tab_idx
+        for card in self._all_cards:
+            card.sync_dividers()
+        if q and first_matching_tab is not None and self._nav.currentRow() != first_matching_tab:
+            self._nav.setCurrentRow(first_matching_tab)
+
+    def _update_status_banner(self) -> None:
+        hk = format_hotkey(self._hotkey_value)
+        mode = self._mode_combo.currentData() or "hybrid"
+        if mode == "toggle":
+            self._status_sub_lbl.setText(t("status_card_sub_toggle", hk=hk))
+        elif mode == "hold":
+            self._status_sub_lbl.setText(t("status_card_sub", hk=hk))
+        else:
+            self._status_sub_lbl.setText(t("status_card_sub_hybrid", hk=hk))
+
+    # --- Embedded History ---
+
+    def _selected_hist_entry(self) -> Optional[HistoryEntry]:
+        item = self._hist_list.currentItem()
+        if item is None:
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
+
+    def _sync_embedded_hist_buttons(self) -> None:
+        has_sel = self._selected_hist_entry() is not None
+        self._hist_copy_btn.setEnabled(has_sel)
+        self._hist_paste_btn.setEnabled(has_sel)
+        self._hist_del_btn.setEnabled(has_sel)
+        self._hist_clear_btn.setEnabled(self._hist_list.count() > 0)
+
+    def _refresh_embedded_history(self) -> None:
+        if self._history_store is None:
+            self._hist_list.clear()
+            self._hist_list.setVisible(False)
+            self._hist_empty_lbl.setVisible(True)
+            self._sync_embedded_hist_buttons()
+            return
+        entries = self._history_store.search(self._hist_search.text())
+        self._hist_list.clear()
+        self._hist_count_lbl.setText(t("lbl_hist_count", n=len(entries)))
+        for entry in entries:
+            ts = datetime.datetime.fromtimestamp(entry.timestamp).strftime("%d.%m %H:%M") if entry.timestamp else ""
+            meta = "  •  ".join(p for p in (ts, entry.app_name, entry.language.upper() if entry.language else "") if p)
+            display = f"{entry.text}\n{meta}" if meta else entry.text
+            item = QListWidgetItem(display)
+            item.setData(Qt.ItemDataRole.UserRole, entry)
+            self._hist_list.addItem(item)
+        is_empty = self._hist_list.count() == 0
+        self._hist_empty_lbl.setVisible(is_empty)
+        self._hist_list.setVisible(not is_empty)
+        if not is_empty:
+            self._hist_list.setCurrentRow(0)
+        self._sync_embedded_hist_buttons()
+
+    def _on_hist_copy_clicked(self) -> None:
+        entry = self._selected_hist_entry()
+        if entry is None:
+            return
+        set_clipboard_text(entry.text)
+        self._hist_copy_btn.setText(f"✓ {t('hist_copied')}")
+        QTimer.singleShot(1400, lambda: self._hist_copy_btn.setText(t("hist_btn_copy")))
+
+    def _on_hist_paste_clicked(self) -> None:
+        entry = self._selected_hist_entry()
+        if entry is None:
+            return
+        self.hide()
+        self.paste_history_requested.emit(entry.text)
+
+    def _on_hist_delete_clicked(self) -> None:
+        entry = self._selected_hist_entry()
+        if entry is None or self._history_store is None:
+            return
+        self._history_store.delete(entry.id)
+        self.history_changed.emit()
+        self._refresh_embedded_history()
+
+    def _on_hist_clear_clicked(self) -> None:
+        if self._history_store is None:
+            return
+        ans = QMessageBox.question(
+            self,
+            t("hist_title", app=APP_NAME),
+            t("hist_clear_confirm"),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            self._history_store.clear()
+            self.history_changed.emit()
+            self._refresh_embedded_history()
 
     # --- Geometry, Font Scale & Live Theme ---
 
     def _apply_initial_geometry(self) -> None:
         s = self._font_scale / 100.0
-        default_w = int(round(880 * s))
-        default_h = int(round(630 * s))
+        default_w = int(round(920 * s))
+        default_h = int(round(695 * s))
         w = int(self._config.settings_width) if self._config.settings_width else default_w
         h = int(self._config.settings_height) if self._config.settings_height else default_h
-        # Upgrade legacy narrow saved sizes from pre-sidebar layout automatically
-        w = max(w, int(round(840 * s)))
-        h = max(h, int(round(580 * s)))
+        w = max(w, int(round(880 * s)))
+        h = max(h, int(round(675 * s)))
+        # Keep default height sane if an older session saved an overly tall window
+        if h > int(round(800 * s)):
+            h = default_h
 
         screen = QApplication.primaryScreen()
         if screen:
             geo = screen.availableGeometry()
-            w = min(max(640, w), int(geo.width() * 0.92))
-            h = min(max(460, h), int(geo.height() * 0.90))
+            w = min(max(680, w), int(geo.width() * 0.90))
+            h = min(max(480, h), int(geo.height() * 0.88))
         self.resize(w, h)
 
     def change_font_scale(self, delta: int) -> None:
@@ -1265,16 +2009,46 @@ class SettingsDialog(QDialog):
         self._font_scale = clamped
         self._apply_font_scale(adjust_window=True, old_scale=old_scale)
 
+    def _refresh_nav_icons(self) -> None:
+        cur = self._nav.currentRow()
+        th = self._theme
+        for idx, (icon_name, _) in enumerate(self._TAB_META):
+            item = self._nav.item(idx)
+            if item is not None:
+                col = th.accent if idx == cur else th.text_subtle
+                item.setIcon(make_line_icon(icon_name, col, 16))
+
+    def _refresh_themed_widgets(self) -> None:
+        th = self._theme
+        self.setWindowIcon(make_app_icon(th.accent, th.accent_fg))
+        self.set_chrome_theme(th)
+        self._brand_icon_lbl.setPixmap(make_app_pixmap(22, accent_hex=th.accent, fg_hex=th.accent_fg))
+        self._min_btn.setIcon(make_line_icon("minimize", th.text_muted, 14))
+        self._close_btn.setIcon(make_line_icon("close", th.text_muted, 14))
+        self._refresh_mic_btn.setIcon(make_line_icon("refresh", th.text_muted, 15))
+        self._refresh_nav_icons()
+
+        for sw in self._all_toggles:
+            sw.apply_theme(th, self._font_scale)
+        for cb in self._all_combos:
+            cb.apply_theme(th)
+        for card in self._all_cards:
+            card.apply_theme(th)
+        for key, swatch in self._theme_cards.items():
+            swatch.set_selected(key == self._theme_preset, th)
+        self._refresh_color_buttons()
+
     def _apply_font_scale(self, *, adjust_window: bool = False, old_scale: int = 100) -> None:
         s = self._font_scale / 100.0
         self.setStyleSheet(build_dark_style(self._font_scale, theme=self._theme))
-        self._refresh_color_buttons()
-        self._sidebar.setFixedWidth(max(170, int(round(196 * s))))
-        self._hotkey_btn.setMinimumWidth(int(round(150 * s)))
-        self._paste_last_btn.setMinimumWidth(int(round(150 * s)))
-        self._refresh_mic_btn.setFixedWidth(max(30, int(round(36 * s))))
-        self._mic_test_btn.setFixedWidth(max(86, int(round(104 * s))))
+        self._refresh_themed_widgets()
+        self._sidebar.setFixedWidth(max(186, int(round(212 * s))))
+        for cb in self._all_combos:
+            base_w = getattr(cb, "_base_width", 300)
+            cb.setFixedWidth(int(round(base_w * min(1.22, max(0.85, s)))))
         self._zoom_reset_btn.setText(f"{self._font_scale}%")
+        if hasattr(self, "_scale_val_lbl"):
+            self._scale_val_lbl.setText(f"{self._font_scale}%")
         self._zoom_out_btn.setEnabled(self._font_scale > MIN_FONT_SCALE)
         self._zoom_in_btn.setEnabled(self._font_scale < MAX_FONT_SCALE)
 
@@ -1285,15 +2059,15 @@ class SettingsDialog(QDialog):
             screen = QApplication.primaryScreen()
             if screen:
                 geo = screen.availableGeometry()
-                target_w = min(max(640, target_w), int(geo.width() * 0.92))
-                target_h = min(max(460, target_h), int(geo.height() * 0.90))
+                target_w = min(max(680, target_w), int(geo.width() * 0.90))
+                target_h = min(max(480, target_h), int(geo.height() * 0.88))
             self.resize(target_w, target_h)
 
     def _refresh_color_buttons(self) -> None:
         s = self._font_scale / 100.0
-        pt = round(8.3 * s, 1)
+        pt = round(8.2 * s, 1)
         pad_v = max(4, int(round(5 * s)))
-        pad_h = max(6, int(round(8 * s)))
+        pad_h = max(7, int(round(9 * s)))
         border = self._theme.border_strong
         for key, btn in self._color_btns.items():
             hex_col = self._theme_colors[key]
@@ -1301,7 +2075,7 @@ class SettingsDialog(QDialog):
             btn.setToolTip(hex_col)
             btn.setStyleSheet(
                 f"QPushButton {{ background-color: {hex_col}; color: {fg_col}; "
-                f"border: 1px solid {border}; border-radius: 6px; "
+                f"border: 1px solid {border}; border-radius: 7px; "
                 f"padding: {pad_v}px {pad_h}px; font-size: {pt}pt; font-weight: 600; }}"
                 f"QPushButton:hover {{ border: 2px solid {self._theme.accent}; }}"
             )
@@ -1315,7 +2089,7 @@ class SettingsDialog(QDialog):
             recording=self._theme_colors["recording"],
         )
         self.setStyleSheet(build_dark_style(self._font_scale, theme=self._theme))
-        self._refresh_color_buttons()
+        self._refresh_themed_widgets()
         if emit_preview:
             self.theme_preview_changed.emit(self._theme)
 
@@ -1458,17 +2232,28 @@ class SettingsDialog(QDialog):
     def _sync_sound_controls_enabled(self) -> None:
         on = self._sounds_cb.isChecked()
         self._sound_theme_combo.setEnabled(on)
-        self._sound_vol_slider.setEnabled(on)
+        self._sound_vol_ctrl.setEnabled(on)
         self._sound_preview_btn.setEnabled(on)
-        is_custom = on and (self._sound_theme_combo.currentData() == "custom")
-        for w in (
-            self._custom_start_lbl,
-            self._custom_start_row_w,
-            self._custom_stop_lbl,
-            self._custom_stop_row_w,
-        ):
-            w.setVisible(self._sound_theme_combo.currentData() == "custom")
-            w.setEnabled(is_custom)
+        cur_snd = self._sound_theme_combo.currentData() or "thock"
+        for k, chip in self._sound_chips.items():
+            chip.setEnabled(on)
+            chip.setChecked(k == cur_snd)
+        is_custom = cur_snd == "custom"
+        self._custom_start_row.setVisible(is_custom)
+        self._custom_stop_row.setVisible(is_custom)
+        self._custom_start_row.setEnabled(on and is_custom)
+        self._custom_stop_row.setEnabled(on and is_custom)
+        self._sound_card.sync_dividers()
+
+    def _select_sound_chip(self, sound_key: str) -> None:
+        was_blocked = self._sound_theme_combo.blockSignals(True)
+        try:
+            self._select_combo_data(self._sound_theme_combo, sound_key)
+        finally:
+            self._sound_theme_combo.blockSignals(was_blocked)
+        self._sync_sound_controls_enabled()
+        if self._sounds_cb.isChecked() and sound_key != "custom":
+            self._preview_current_sound()
 
     def _on_sound_theme_changed(self) -> None:
         self._sync_sound_controls_enabled()
@@ -1476,7 +2261,7 @@ class SettingsDialog(QDialog):
     def _preview_current_sound(self) -> None:
         preview_sound_theme(
             self._sound_theme_combo.currentData() or "thock",
-            self._sound_vol_slider.value(),
+            self._sound_vol_ctrl.value(),
             custom_start=self._custom_start_edit.text().strip(),
             custom_stop=self._custom_stop_edit.text().strip(),
         )
@@ -1545,6 +2330,7 @@ class SettingsDialog(QDialog):
         self._stop_hotkey_capture()
         self._hotkey_value = token
         self._hotkey_btn.setText(format_hotkey(token))
+        self._update_status_banner()
 
     def _clear_paste_last_hotkey(self) -> None:
         self._stop_hotkey_capture()
@@ -1622,12 +2408,13 @@ class SettingsDialog(QDialog):
                 self._hotkey_value = combo
         self._hotkey_btn.setText(format_hotkey(self._hotkey_value))
         self._paste_last_btn.setText(format_hotkey(self._paste_last_value))
+        self._update_status_banner()
 
     def _stop_hotkey_capture(self) -> None:
         self._capturing_target = None
         for btn in (self._hotkey_btn, self._paste_last_btn):
             if btn.objectName() == "CaptureActive":
-                btn.setObjectName("")
+                btn.setObjectName("KeycapBtn")
                 self._refresh_widget_style(btn)
         if self._capture_listener is not None:
             try:
@@ -1721,11 +2508,11 @@ class SettingsDialog(QDialog):
         self._config.input_device = dev_idx
         self._config.input_device_name = dev_name
         self._config.keep_mic_warm = self._keep_mic_warm_cb.isChecked()
-        self._config.audio_preroll_ms = int(self._preroll_spin.value())
-        self._config.audio_tail_ms = int(self._tail_spin.value())
+        self._config.audio_preroll_ms = int(self._preroll_ctrl.value())
+        self._config.audio_tail_ms = int(self._tail_ctrl.value())
         self._config.sound_effects = self._sounds_cb.isChecked()
         self._config.sound_theme = self._sound_theme_combo.currentData() or "thock"
-        self._config.sound_volume = int(self._sound_vol_slider.value())
+        self._config.sound_volume = int(self._sound_vol_ctrl.value())
         self._config.custom_start_sound = self._custom_start_edit.text().strip()
         self._config.custom_stop_sound = self._custom_stop_edit.text().strip()
         self._config.model_size = self._model_combo.currentData()

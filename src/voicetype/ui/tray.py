@@ -4,45 +4,18 @@ from __future__ import annotations
 
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from voicetype import APP_NAME
 from voicetype.i18n import t
+from voicetype.ui.icons import make_app_icon
 from voicetype.ui.theme import ThemePalette, contrast_text, resolve_theme
 
 
 def make_tray_icon(color_hex: str, fg_hex: Optional[str] = None) -> QIcon:
-    """Render a crisp 64x64 microphone badge icon in the requested state color."""
-    size = 64
-    pix = QPixmap(size, size)
-    pix.fill(Qt.GlobalColor.transparent)
-
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-
-    fg_col = QColor(fg_hex or contrast_text(color_hex))
-
-    # Background circle
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QColor(color_hex))
-    p.drawEllipse(QRectF(4, 4, 56, 56))
-
-    # Contrasting mic body
-    p.setBrush(fg_col)
-    p.drawRoundedRect(QRectF(25, 14, 14, 22), 7, 7)
-
-    # Mic cradle & stem
-    pen = QPen(fg_col, 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawArc(QRectF(19, 22, 26, 20), 180 * 16, 180 * 16)
-    p.drawLine(32, 42, 32, 49)
-    p.drawLine(25, 49, 39, 49)
-    p.end()
-
-    return QIcon(pix)
+    """Render a crisp multi-resolution squircle microphone icon in the requested state color."""
+    return make_app_icon(color_hex, fg_hex or contrast_text(color_hex))
 
 
 class VoiceTray(QSystemTrayIcon):

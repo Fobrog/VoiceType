@@ -28,6 +28,7 @@ from voicetype.system.text_input import (
 from voicetype.core.speech import WhisperTranscriber
 from voicetype.ui.floating_button import FloatingMicButton
 from voicetype.ui.history_dialog import HistoryDialog
+from voicetype.ui.icons import make_app_icon
 from voicetype.ui.progress_window import ModelProgressWindow
 from voicetype.ui.settings_dialog import SettingsDialog
 from voicetype.ui.theme import ThemePalette, theme_from_config
@@ -803,6 +804,7 @@ class VoiceController(QObject):
     # --- Settings & Uninstall ---
 
     def _apply_theme_to_ui(self, theme: ThemePalette) -> None:
+        self._app.setWindowIcon(make_app_icon(theme.accent, theme.accent_fg))
         self._floating.apply_theme(theme)
         self._tray.apply_theme(theme)
         self._progress_win.apply_theme(theme)
@@ -820,6 +822,7 @@ class VoiceController(QObject):
             self._config,
             self._transcriber.backend_label,
             history_count=len(self._history_store.entries()),
+            history_store=self._history_store,
         )
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
@@ -827,6 +830,8 @@ class VoiceController(QObject):
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
         dlg.open_history_requested.connect(self.open_history)
+        dlg.paste_history_requested.connect(self._replay_history_item)
+        dlg.history_changed.connect(lambda: self._tray.update_history(self._history_store.recent_texts(12)))
         dlg.finished.connect(self._on_settings_closed)
         dlg.show()
         dlg.raise_()

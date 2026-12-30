@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import io
 import math
+import queue
 import struct
 import threading
 import time
@@ -23,7 +24,9 @@ except ImportError:
 
 TARGET_SAMPLE_RATE = 16000
 _SOUND_SR = 24000
-_last_sound_buffer: Optional[bytes] = None
+_sound_queue: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=4)
+_sound_worker_started = False
+_sound_worker_lock = threading.Lock()
 
 SOUND_THEMES: Tuple[str, ...] = (
     "thock",
@@ -233,27 +236,27 @@ def _build_cue_waveform(theme: str, kind: str) -> np.ndarray:
     is_start = kind == "start"
 
     if th == "thock":
-        # Deep, cushioned mechanical keyboard key thock (start = crisp press, stop = softer upstroke)
+        # Deep, cushioned mechanical keyboard key thock (rich mid-low body audible on all speakers)
         if is_start:
             return _exp_note(
-                235.0, 118.0, 0.055, decay=55.0, attack=0.0015,
-                harmonics=((1.0, 1.0), (2.3, 0.42), (4.1, 0.18)), noise_amt=0.45, seed=11,
+                320.0, 145.0, 0.072, decay=42.0, attack=0.0018,
+                harmonics=((1.0, 1.0), (2.1, 0.55), (3.6, 0.25)), noise_amt=0.42, seed=11,
             )
         return _exp_note(
-            185.0, 98.0, 0.050, decay=62.0, attack=0.0018,
-            harmonics=((1.0, 1.0), (2.1, 0.30)), noise_amt=0.30, seed=19,
+            245.0, 118.0, 0.064, decay=48.0, attack=0.002,
+            harmonics=((1.0, 1.0), (2.0, 0.42), (3.2, 0.16)), noise_amt=0.28, seed=19,
         )
 
     if th == "click":
-        # Apple Taptic / minimalist crisp micro-click
+        # Crisp tactile micro-click
         if is_start:
             return _exp_note(
-                1350.0, 620.0, 0.028, decay=115.0, attack=0.001,
-                harmonics=((1.0, 1.0), (1.9, 0.35)), noise_amt=0.35, seed=7,
+                1420.0, 660.0, 0.038, decay=88.0, attack=0.001,
+                harmonics=((1.0, 1.0), (1.9, 0.42)), noise_amt=0.35, seed=7,
             )
         return _exp_note(
-            980.0, 440.0, 0.026, decay=120.0, attack=0.001,
-            harmonics=((1.0, 1.0), (1.8, 0.25)), noise_amt=0.25, seed=13,
+            1040.0, 480.0, 0.034, decay=95.0, attack=0.001,
+            harmonics=((1.0, 1.0), (1.8, 0.30)), noise_amt=0.25, seed=13,
         )
 
     if th == "wood":
@@ -371,14 +374,14 @@ def synthesize_cue_wav(
     vol = max(0, min(100, int(volume)))
     if vol <= 0:
         return None
-    # Perceptual volume curve (max peak ~0.48 so 100% is crisp without harsh clipping)
-    gain = ((vol / 100.0) ** 1.35) * 0.48
+    # Perceptual volume curve (clearly audible at 65%, crisp & punchy at 100% without harsh clipping)
+    gain = ((vol / 100.0) ** 1.22) * 0.85
 
     th = (theme or "thock").strip().lower()
     if th == "custom":
         custom_path = custom_start if kind == "start" else (custom_stop if kind == "stop" else "")
         if custom_path:
-            custom_bytes = _load_custom_wav_scaled(custom_path, gain=(vol / 100.0) ** 1.25)
+            custom_bytes = _load_custom_wav_scaled(custom_path, gain=(vol / 100.0) ** 1.20)
             if custom_bytes:
                 return custom_bytes
         th = "soft"  # clean fallback if custom path is empty/missing
@@ -391,6 +394,54 @@ def synthesize_cue_wav(
     return _pcm_to_wav(base_wave * gain)
 
 
+_preview_gen = 0
+_preview_lock = threading.Lock()
+
+
+def _play_wav_bytes_blocking(data: bytes) -> None:
+    """Play PCM WAV bytes synchronously on Windows without hitting winsound's SND_MEMORY|SND_ASYNC bug."""
+    if winsound is not None:
+        try:
+            winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+            return
+        except Exception:
+            pass
+    # Fallback via PortAudio if winsound is unavailable
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wf:
+            n_ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            raw = wf.readframes(wf.getnframes())
+        if sw == 2:
+            arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            if n_ch > 1:
+                arr = arr.reshape(-1, n_ch)
+            sd.play(arr, samplerate=sr, blocking=True)
+    except Exception:
+        pass
+
+
+def _sound_worker_loop() -> None:
+    while True:
+        data = _sound_queue.get()
+        if data is None:
+            continue
+        _play_wav_bytes_blocking(data)
+
+
+def _ensure_sound_worker() -> None:
+    global _sound_worker_started
+    if _sound_worker_started:
+        return
+    with _sound_worker_lock:
+        if _sound_worker_started:
+            return
+        t_worker = threading.Thread(target=_sound_worker_loop, name="VoiceTypeSoundCue", daemon=True)
+        t_worker.start()
+        _sound_worker_started = True
+
+
 def play_cue(
     kind: str,
     enabled: bool = True,
@@ -401,8 +452,7 @@ def play_cue(
     custom_stop: str = "",
 ) -> None:
     """Play a pleasant non-blocking sound cue at the configured theme & volume."""
-    global _last_sound_buffer
-    if not enabled or winsound is None or int(volume) <= 0:
+    if not enabled or int(volume) <= 0:
         return
     data = synthesize_cue_wav(
         kind,
@@ -413,11 +463,18 @@ def play_cue(
     )
     if not data:
         return
+    _ensure_sound_worker()
     try:
-        _last_sound_buffer = data
-        winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_ASYNC)
-    except Exception:
-        pass
+        _sound_queue.put_nowait(data)
+    except queue.Full:
+        try:
+            _sound_queue.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            _sound_queue.put_nowait(data)
+        except queue.Full:
+            pass
 
 
 def preview_sound_theme(
@@ -428,13 +485,20 @@ def preview_sound_theme(
     custom_stop: str = "",
 ) -> None:
     """Audition a sound pack (start cue followed briefly by stop cue) in a daemon thread."""
-    if winsound is None or int(volume) <= 0:
+    global _preview_gen
+    if int(volume) <= 0:
         return
     vol = max(1, min(100, int(volume)))
+    with _preview_lock:
+        _preview_gen += 1
+        my_gen = _preview_gen
 
     def _run() -> None:
         play_cue("start", True, theme=theme, volume=vol, custom_start=custom_start, custom_stop=custom_stop)
-        time.sleep(0.28)
+        time.sleep(0.24)
+        with _preview_lock:
+            if _preview_gen != my_gen:
+                return
         play_cue("stop", True, theme=theme, volume=vol, custom_start=custom_start, custom_stop=custom_stop)
 
     threading.Thread(target=_run, daemon=True).start()

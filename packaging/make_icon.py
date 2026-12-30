@@ -1,56 +1,55 @@
-"""Generate a crisp multi-size Windows .ico icon for VoiceType."""
+"""Generate a crisp multi-size Windows .ico icon for VoiceType matching the runtime vector icon."""
 
 from __future__ import annotations
 
+import struct
+import sys
 from pathlib import Path
-from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parent.parent
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from PySide6.QtCore import QBuffer, QIODevice  # noqa: E402
+from PySide6.QtGui import QGuiApplication  # noqa: E402
+
+from voicetype.ui.icons import render_app_image  # noqa: E402
 
 OUT_PATH = Path(__file__).resolve().parent / "icon.ico"
+SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
-def render_icon(size: int) -> Image.Image:
-    s = size * 4
-    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
+def _image_to_png_bytes(size: int) -> bytes:
+    img = render_app_image(size, accent_hex="#5B5FF6")
+    buf = QBuffer()
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")
+    data = bytes(buf.data())
+    buf.close()
+    return data
 
-    pad = int(s * 0.05)
-    d.ellipse([pad, pad, s - pad, s - pad], fill=(79, 70, 229, 255), outline=(129, 140, 248, 255), width=max(2, s // 32))
 
-    cx = s // 2
-    mic_w = int(s * 0.22)
-    mic_h = int(s * 0.34)
-    mic_top = int(s * 0.20)
-    d.rounded_rectangle(
-        [cx - mic_w // 2, mic_top, cx + mic_w // 2, mic_top + mic_h],
-        radius=mic_w // 2,
-        fill=(255, 255, 255, 255),
-    )
-
-    stroke = max(3, int(s * 0.06))
-    arc_r = int(s * 0.20)
-    arc_cy = int(s * 0.44)
-    d.arc(
-        [cx - arc_r, arc_cy - arc_r, cx + arc_r, arc_cy + arc_r],
-        start=0,
-        end=180,
-        fill=(255, 255, 255, 255),
-        width=stroke,
-    )
-
-    stem_top = arc_cy + arc_r - stroke // 2
-    stem_bot = int(s * 0.77)
-    d.line([cx, stem_top, cx, stem_bot], fill=(255, 255, 255, 255), width=stroke)
-    base_half = int(s * 0.13)
-    d.line([cx - base_half, stem_bot, cx + base_half, stem_bot], fill=(255, 255, 255, 255), width=stroke)
-
-    return img.resize((size, size), Image.Resampling.LANCZOS)
+def _pack_ico(entries: list[tuple[int, bytes]]) -> bytes:
+    count = len(entries)
+    header = struct.pack("<HHH", 0, 1, count)
+    dir_size = 6 + 16 * count
+    offset = dir_size
+    dir_chunks: list[bytes] = []
+    img_chunks: list[bytes] = []
+    for sz, png in entries:
+        dim = 0 if sz >= 256 else sz
+        dir_chunks.append(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(png), offset))
+        img_chunks.append(png)
+        offset += len(png)
+    return header + b"".join(dir_chunks) + b"".join(img_chunks)
 
 
 def main() -> None:
-    sizes = [16, 24, 32, 48, 64, 128, 256]
-    imgs = [render_icon(sz) for sz in sizes]
-    imgs[-1].save(OUT_PATH, format="ICO", sizes=[(sz, sz) for sz in sizes], append_images=imgs[:-1])
-    print(f"Saved icon: {OUT_PATH}")
+    app = QGuiApplication.instance() or QGuiApplication(sys.argv)  # noqa: F841
+    entries = [(sz, _image_to_png_bytes(sz)) for sz in SIZES]
+    OUT_PATH.write_bytes(_pack_ico(entries))
+    print(f"Saved icon: {OUT_PATH} ({OUT_PATH.stat().st_size} bytes, sizes={SIZES})")
 
 
 if __name__ == "__main__":

@@ -28,6 +28,8 @@ from voicetype import APP_NAME  # noqa: E402
 from voicetype.app import VoiceController  # noqa: E402
 from voicetype.config import AppConfig  # noqa: E402
 from voicetype.i18n import set_language, t  # noqa: E402
+from voicetype.ui.icons import make_app_icon  # noqa: E402
+from voicetype.ui.theme import theme_from_config  # noqa: E402
 
 LOG_PATH = PROJECT_DIR / "voicetype.log"
 MUTEX_NAME = "Global\\VoiceTypeSingleInstanceMutex_v1"
@@ -86,6 +88,12 @@ def main() -> int:
         )
         return 0
 
+    # Tell Windows taskbar to display VoiceType's own icon instead of pythonw.exe's icon
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Fobrog.VoiceType.Desktop")
+    except Exception:
+        pass
+
     try:
         QApplication.setHighDpiScaleFactorRoundingPolicy(
             Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
@@ -96,6 +104,11 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)
+    try:
+        cfg_theme = theme_from_config(AppConfig.load())
+        app.setWindowIcon(make_app_icon(cfg_theme.accent, cfg_theme.accent_fg))
+    except Exception:
+        app.setWindowIcon(make_app_icon())
 
     log.info("Starting %s from %s", APP_NAME, PROJECT_DIR)
     controller = VoiceController(app)  # noqa: F841

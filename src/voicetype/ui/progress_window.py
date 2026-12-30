@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from voicetype import APP_NAME
 from voicetype.i18n import t
+from voicetype.ui.icons import make_app_pixmap
 from voicetype.ui.theme import ThemePalette, resolve_theme
 
 
@@ -149,7 +150,11 @@ class ModelProgressWindow(QWidget):
         # Header row
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
-        self._title_lbl = QLabel(f"🎙 {t('prog_title', app=APP_NAME)}")
+        self._icon_lbl = QLabel()
+        self._icon_lbl.setFixedSize(20, 20)
+        self._icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._icon_lbl.setPixmap(make_app_pixmap(18, accent_hex=self._theme.accent, fg_hex=self._theme.accent_fg))
+        self._title_lbl = QLabel(t("prog_title", app=APP_NAME))
         self._title_lbl.setObjectName("ProgTitle")
         self._close_btn = QPushButton("×")
         self._close_btn.setObjectName("ProgCloseBtn")
@@ -157,6 +162,7 @@ class ModelProgressWindow(QWidget):
         self._close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close_btn.setToolTip(t("prog_hide_tip"))
         self._close_btn.clicked.connect(self._on_user_dismiss)
+        top_row.addWidget(self._icon_lbl)
         top_row.addWidget(self._title_lbl, 1)
         top_row.addWidget(self._close_btn)
         v.addLayout(top_row)
@@ -203,6 +209,7 @@ class ModelProgressWindow(QWidget):
 
     def apply_theme(self, theme: ThemePalette) -> None:
         self._theme = theme
+        self._icon_lbl.setPixmap(make_app_pixmap(18, accent_hex=theme.accent, fg_hex=theme.accent_fg))
         self._card.setStyleSheet(
             _build_popup_style(self._scale_pct, completed=self._completed, failed=self._failed, theme=self._theme)
         )
@@ -218,7 +225,7 @@ class ModelProgressWindow(QWidget):
         self.adjustSize()
 
     def retranslate_ui(self) -> None:
-        self._title_lbl.setText(f"🎙 {t('prog_title', app=APP_NAME)}")
+        self._title_lbl.setText(t("prog_title", app=APP_NAME))
         self._close_btn.setToolTip(t("prog_hide_tip"))
         self._retry_btn.setText(t("btn_retry"))
 

@@ -325,6 +325,32 @@ class TestAudio(unittest.TestCase):
         self.assertTrue(wav_bytes.startswith(b"RIFF"))
         self.assertEqual(wav_bytes[8:12], b"WAVE")
 
+    def test_play_cue_never_uses_unsupported_snd_memory_async_combo(self) -> None:
+        from voicetype.core.audio import _play_wav_bytes_blocking, synthesize_cue_wav
+
+        wav_bytes = synthesize_cue_wav("start", theme="thock", volume=75)
+        self.assertIsNotNone(wav_bytes)
+        assert wav_bytes is not None
+        recorded_flags: list[int] = []
+
+        class FakeWinsound:
+            SND_MEMORY = 4
+            SND_ASYNC = 1
+            SND_NODEFAULT = 2
+
+            @staticmethod
+            def PlaySound(data, flags):
+                recorded_flags.append(flags)
+                if (flags & FakeWinsound.SND_MEMORY) and (flags & FakeWinsound.SND_ASYNC):
+                    raise RuntimeError("Cannot play asynchronously from memory")
+
+        with patch("voicetype.core.audio.winsound", FakeWinsound):
+            _play_wav_bytes_blocking(wav_bytes)
+
+        self.assertEqual(len(recorded_flags), 1)
+        self.assertTrue(recorded_flags[0] & FakeWinsound.SND_MEMORY)
+        self.assertFalse(recorded_flags[0] & FakeWinsound.SND_ASYNC)
+
 
 class TestTextInput(unittest.TestCase):
     def test_is_valid_target_hwnd(self) -> None:
@@ -1033,6 +1059,15 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         sdlg = SettingsDialog(AppConfig(ui_language="ru"), "gigaam-v3-e2e-rnnt • ONNX", history_count=2)
         self.assertEqual(sdlg._pages.count(), 6)
         self.assertEqual(sdlg._nav.count(), 6)
+        self.assertTrue(bool(sdlg.windowFlags() & Qt.WindowType.FramelessWindowHint))
+        # Search filters settings and switches to matching tab cleanly
+        sdlg._search_edit.setText("thock")
+        self.assertEqual(sdlg._nav.currentRow(), 2)
+        sdlg._search_edit.clear()
+        # Vector app icon & line icons render cleanly
+        from voicetype.ui.icons import make_app_icon, make_line_icon
+        self.assertFalse(make_app_icon().isNull())
+        self.assertFalse(make_line_icon("sliders", "#FFFFFF").isNull())
         # GigaAM v3 appears for Russian UI, hidden for English UI
         combo_vals = lambda cb: [cb.itemData(i) for i in range(cb.count())]
         self.assertIn("gigaam-v3-e2e-rnnt", combo_vals(sdlg._model_combo))

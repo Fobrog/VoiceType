@@ -129,11 +129,13 @@ class ThemePalette:
     preset: str
     is_light: bool
     bg: str
+    sidebar_bg: str
     surface: str
     input_bg: str
     disabled_bg: str
     border: str
     border_strong: str
+    divider: str
     btn_bg: str
     btn_hover: str
     btn_disabled_bg: str
@@ -146,6 +148,8 @@ class ThemePalette:
     accent_fg: str
     accent_sel_bg: str
     accent_sel_fg: str
+    nav_active_bg: str
+    nav_active_fg: str
     recording: str
     recording_light: str
     recording_bg_top: str
@@ -180,45 +184,53 @@ def resolve_theme(
     acc_fg = contrast_text(eff_accent)
 
     if light:
+        sidebar_bg = blend_hex(eff_bg, "#FFFFFF", 0.45)
         surface = "#FFFFFF" if eff_bg != "#FFFFFF" else "#F8FAFC"
         input_bg = blend_hex(eff_bg, "#FFFFFF", 0.72)
         disabled_bg = blend_hex(eff_bg, "#000000", 0.05)
-        border = blend_hex(eff_bg, "#000000", 0.14)
-        border_strong = blend_hex(eff_bg, "#000000", 0.24)
-        btn_bg = blend_hex(eff_bg, "#000000", 0.06)
-        btn_hover = blend_hex(eff_bg, "#000000", 0.12)
-        btn_disabled_bg = blend_hex(eff_bg, "#000000", 0.04)
-        text_muted = blend_hex(eff_text, eff_bg, 0.22)
-        text_subtle = blend_hex(eff_text, eff_bg, 0.45)
+        border = blend_hex(eff_bg, "#000000", 0.11)
+        border_strong = blend_hex(eff_bg, "#000000", 0.20)
+        divider = blend_hex(surface, "#000000", 0.075)
+        btn_bg = blend_hex(eff_bg, "#000000", 0.055)
+        btn_hover = blend_hex(eff_bg, "#000000", 0.105)
+        btn_disabled_bg = blend_hex(eff_bg, "#000000", 0.035)
+        text_muted = blend_hex(eff_text, eff_bg, 0.26)
+        text_subtle = blend_hex(eff_text, eff_bg, 0.48)
         accent_hover = blend_hex(eff_accent, "#000000", 0.14)
         accent_light = eff_accent
-        accent_sel_bg = blend_hex(surface, eff_accent, 0.20)
+        accent_sel_bg = blend_hex(surface, eff_accent, 0.16)
         accent_sel_fg = eff_text
+        nav_active_bg = blend_hex(sidebar_bg, eff_accent, 0.14)
+        nav_active_fg = eff_text
         pill_bg_top = "#FFFFFF"
         pill_bg_bot = blend_hex(eff_bg, "#FFFFFF", 0.35)
         rec_bg_top = blend_hex("#FFFFFF", eff_rec, 0.14)
         rec_bg_bot = blend_hex("#FFFFFF", eff_rec, 0.22)
         rec_light = blend_hex(eff_rec, "#000000", 0.18)
         danger_bg = "#FEE2E2"
-        danger_border = "#F87171"
+        danger_border = "#FCA5A5"
         danger_text = "#B91C1C"
         danger_hover_bg = "#DC2626"
-        scroll_handle = blend_hex(eff_bg, "#000000", 0.25)
+        scroll_handle = blend_hex(eff_bg, "#000000", 0.22)
     else:
-        surface = blend_hex(eff_bg, "#FFFFFF", 0.055)
-        input_bg = blend_hex(eff_bg, "#000000", 0.14)
-        disabled_bg = blend_hex(eff_bg, "#000000", 0.28)
-        border = blend_hex(eff_bg, "#FFFFFF", 0.12)
-        border_strong = blend_hex(eff_bg, "#FFFFFF", 0.20)
-        btn_bg = blend_hex(eff_bg, "#FFFFFF", 0.10)
-        btn_hover = blend_hex(eff_bg, "#FFFFFF", 0.16)
-        btn_disabled_bg = blend_hex(eff_bg, "#FFFFFF", 0.04)
-        text_muted = blend_hex(eff_text, eff_bg, 0.18)
+        sidebar_bg = blend_hex(eff_bg, "#000000", 0.18)
+        surface = blend_hex(eff_bg, "#FFFFFF", 0.048)
+        input_bg = blend_hex(eff_bg, "#FFFFFF", 0.075)
+        disabled_bg = blend_hex(eff_bg, "#000000", 0.26)
+        border = blend_hex(eff_bg, "#FFFFFF", 0.095)
+        border_strong = blend_hex(eff_bg, "#FFFFFF", 0.165)
+        divider = blend_hex(surface, "#FFFFFF", 0.07)
+        btn_bg = blend_hex(eff_bg, "#FFFFFF", 0.085)
+        btn_hover = blend_hex(eff_bg, "#FFFFFF", 0.145)
+        btn_disabled_bg = blend_hex(eff_bg, "#FFFFFF", 0.035)
+        text_muted = blend_hex(eff_text, eff_bg, 0.22)
         text_subtle = blend_hex(eff_text, eff_bg, 0.48)
         accent_hover = blend_hex(eff_accent, "#000000", 0.16)
         accent_light = blend_hex(eff_accent, "#FFFFFF", 0.26)
-        accent_sel_bg = blend_hex(eff_bg, eff_accent, 0.42)
+        accent_sel_bg = blend_hex(eff_bg, eff_accent, 0.34)
         accent_sel_fg = "#FFFFFF"
+        nav_active_bg = blend_hex(sidebar_bg, eff_accent, 0.20)
+        nav_active_fg = eff_text
         pill_bg_top = blend_hex(eff_bg, "#FFFFFF", 0.10)
         pill_bg_bot = blend_hex(eff_bg, "#000000", 0.08)
         rec_bg_top = blend_hex(eff_bg, eff_rec, 0.22)
@@ -228,17 +240,19 @@ def resolve_theme(
         danger_border = "#7F1D1D"
         danger_text = "#FCA5A5"
         danger_hover_bg = "#7F1D1D"
-        scroll_handle = blend_hex(eff_bg, "#FFFFFF", 0.18)
+        scroll_handle = blend_hex(eff_bg, "#FFFFFF", 0.16)
 
     return ThemePalette(
         preset=preset_key if preset_key in THEME_PRESETS else "custom",
         is_light=light,
         bg=eff_bg,
+        sidebar_bg=sidebar_bg,
         surface=surface,
         input_bg=input_bg,
         disabled_bg=disabled_bg,
         border=border,
         border_strong=border_strong,
+        divider=divider,
         btn_bg=btn_bg,
         btn_hover=btn_hover,
         btn_disabled_bg=btn_disabled_bg,
@@ -251,6 +265,8 @@ def resolve_theme(
         accent_fg=acc_fg,
         accent_sel_bg=accent_sel_bg,
         accent_sel_fg=accent_sel_fg,
+        nav_active_bg=nav_active_bg,
+        nav_active_fg=nav_active_fg,
         recording=eff_rec,
         recording_light=rec_light,
         recording_bg_top=rec_bg_top,
