@@ -165,6 +165,105 @@ def is_valid_target_hwnd(hwnd: int, own_hwnds: tuple[int, ...] = ()) -> bool:
     return get_window_class_name(hwnd) not in _SHELL_WINDOW_CLASSES
 
 
+# Windows Primary Language ID (LANGID & 0x03FF) -> Whisper ISO-639-1 language code
+_WIN32_PRIMARY_KL_TO_WHISPER = {
+    0x01: "ar",  # Arabic
+    0x02: "bg",  # Bulgarian
+    0x03: "ca",  # Catalan
+    0x04: "zh",  # Chinese
+    0x05: "cs",  # Czech
+    0x06: "da",  # Danish
+    0x07: "de",  # German
+    0x08: "el",  # Greek
+    0x09: "en",  # English
+    0x0A: "es",  # Spanish
+    0x0B: "fi",  # Finnish
+    0x0C: "fr",  # French
+    0x0D: "he",  # Hebrew
+    0x0E: "hu",  # Hungarian
+    0x0F: "is",  # Icelandic
+    0x10: "it",  # Italian
+    0x11: "ja",  # Japanese
+    0x12: "ko",  # Korean
+    0x13: "nl",  # Dutch
+    0x14: "no",  # Norwegian
+    0x15: "pl",  # Polish
+    0x16: "pt",  # Portuguese
+    0x18: "ro",  # Romanian
+    0x19: "ru",  # Russian
+    0x1A: "hr",  # Croatian (Serbian/Bosnian disambiguated by full LANGID below)
+    0x1B: "sk",  # Slovak
+    0x1C: "sq",  # Albanian
+    0x1D: "sv",  # Swedish
+    0x1E: "th",  # Thai
+    0x1F: "tr",  # Turkish
+    0x20: "ur",  # Urdu
+    0x21: "id",  # Indonesian
+    0x22: "uk",  # Ukrainian
+    0x23: "be",  # Belarusian
+    0x24: "sl",  # Slovenian
+    0x25: "et",  # Estonian
+    0x26: "lv",  # Latvian
+    0x27: "lt",  # Lithuanian
+    0x29: "fa",  # Persian
+    0x2A: "vi",  # Vietnamese
+    0x2B: "hy",  # Armenian
+    0x2C: "az",  # Azerbaijani
+    0x37: "ka",  # Georgian
+    0x39: "hi",  # Hindi
+    0x3F: "kk",  # Kazakh
+    0x43: "uz",  # Uzbek
+}
+
+_WIN32_EXACT_LANGID_OVERRIDES = {
+    0x081A: "sr",  # Serbian (Latin)
+    0x0C1A: "sr",  # Serbian (Cyrillic)
+    0x181A: "sr",  # Serbian (Bosnia, Latin)
+    0x1C1A: "sr",  # Serbian (Bosnia, Cyrillic)
+    0x141A: "bs",  # Bosnian (Latin)
+    0x201A: "bs",  # Bosnian (Cyrillic)
+}
+
+
+def hkl_to_whisper_lang(hkl: int) -> Optional[str]:
+    """Convert a Win32 HKL handle / LANGID into a Whisper ISO-639-1 language code."""
+    lang_id = int(hkl or 0) & 0xFFFF
+    if not lang_id:
+        return None
+    if lang_id in _WIN32_EXACT_LANGID_OVERRIDES:
+        return _WIN32_EXACT_LANGID_OVERRIDES[lang_id]
+    return _WIN32_PRIMARY_KL_TO_WHISPER.get(lang_id & 0x03FF)
+
+
+def get_keyboard_layout_language(hwnd: Optional[int] = None) -> Optional[str]:
+    """Detect the active Windows keyboard layout language of `hwnd` (or foreground window)."""
+    if sys.platform != "win32":
+        return None
+    try:
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetKeyboardLayout.argtypes = [wintypes.DWORD]
+        user32.GetKeyboardLayout.restype = wintypes.HKL
+        user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowExW.restype = wintypes.HWND
+
+        target = int(hwnd) if hwnd else int(user32.GetForegroundWindow() or 0)
+        if target and get_window_class_name(target) == "ApplicationFrameWindow":
+            # UWP apps host input inside a child Windows.UI.Core.CoreWindow thread
+            child = int(user32.FindWindowExW(target, 0, "Windows.UI.Core.CoreWindow", None) or 0)
+            if child:
+                target = child
+
+        tid = int(user32.GetWindowThreadProcessId(target, None) or 0) if target else 0
+        hkl = int(user32.GetKeyboardLayout(tid) or 0)
+        if not hkl and tid != 0:
+            hkl = int(user32.GetKeyboardLayout(0) or 0)
+        return hkl_to_whisper_lang(hkl)
+    except Exception:
+        return None
+
+
 def snapshot_clipboard() -> tuple[str, object]:
     """Capture clipboard contents (empty, text, or image DIB) before temporary paste."""
     for _ in range(8):

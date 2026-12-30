@@ -31,7 +31,7 @@
 
 | Feature | What it gives you |
 | :--- | :--- |
-| 🌍 **10 UI Languages & 99 Speech Languages** | Interface auto-detects Windows language (EN, RU, UK, ES, DE, FR, PT, ZH, JA, TR) + Whisper recognizes **99 languages** with a configurable **Priority Language** |
+| 🌍 **10 UI Languages & Keyboard-Layout Mode** | Matches your **active Windows keyboard layout** (`RU` → Russian, `EN` → English, 40+ layouts!) or auto-detects across **99 languages** with a configurable **Priority Language** |
 | ⚡ **NVIDIA, AMD, Intel & CPU Support** | Native **NVIDIA CUDA**, **AMD Radeon / Intel Arc & Iris (Vulkan GPU)** (~17 MB runtime!), or regular **CPU** |
 | 🎮 **0% Idle CPU & Smart VRAM Unload** | Zero background CPU load; frees **~1.6 GB VRAM** automatically after 5 min of inactivity for games and wakes up instantly while you speak |
 | 🎛️ **Non-Intrusive Floating Pill** | Live voice equalizer that never steals cursor focus, freely draggable, hideable via `×`, tray click, or **"Only while recording"** mode |
@@ -129,7 +129,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 | Возможность | Что это даёт |
 | :--- | :--- |
-| 🌍 **10 языков интерфейса и 99 языков речи** | Интерфейс сам подстраивается под Windows (RU, EN, UK, ES, DE, FR, PT, ZH, JA, TR), Whisper понимает **99 языков**, а в Настройках можно выбрать отдельный **Приоритетный язык** |
+| 🌍 **Язык по раскладке и 99 языков речи** | Автоматически диктует на языке **текущей раскладки Windows** (`RU` → русский, `EN` → английский, 40+ раскладок!) или через автоопределение с **Приоритетным языком** + 10 языков интерфейса |
 | ⚡ **NVIDIA, AMD, Intel и CPU** | Работает на **NVIDIA (CUDA)**, **AMD Radeon / Intel Arc и Iris (Vulkan GPU — движок всего 17 МБ!)** или на обычном **процессоре (CPU)** |
 | 🎮 **0% нагрузки в фоне и экономия VRAM** | В ожидании не грузит процессор; через 5 минут простоя освобождает **~1.6 ГБ видеопамяти** для игр и мгновенно просыпается, пока вы говорите |
 | 🎛️ **Удобная плавающая кнопка** | Живой эквалайзер, не забирает фокус у поля ввода, свободно перетаскивается, скрывается крестиком `×`, кликом по трею или автоматически (**«Только при записи»**) |

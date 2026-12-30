@@ -13,10 +13,11 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 from voicetype import APP_NAME, APP_VERSION, GITHUB_REPO
 from voicetype.core.audio import AudioRecorder, play_cue, resolve_device_index
 from voicetype.config import APP_DIR, IS_FROZEN, AppConfig
-from voicetype.i18n import set_language, t
+from voicetype.i18n import resolve_priority_language, set_language, t
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey
 from voicetype.system.text_input import (
     get_foreground_hwnd,
+    get_keyboard_layout_language,
     inject_text,
     is_valid_target_hwnd,
     set_autostart,
@@ -61,6 +62,7 @@ class VoiceController(QObject):
         self._history: List[str] = []
         self._state: str = "loading"
         self._target_hwnd: Optional[int] = None
+        self._recording_layout_lang: Optional[str] = None
         self._settings_dialog: Optional[SettingsDialog] = None
         self._update_progress_dlg: Optional[QProgressDialog] = None
         self._transcribing: bool = False
@@ -366,8 +368,12 @@ class VoiceController(QObject):
             if not self._transcriber.is_loading:
                 self._load_model_async(show_toast=False, skip_warmup=True, silent_ui=True)
 
-        # Remember currently focused external window before starting
+        # Remember currently focused external window & its keyboard layout before starting
         self._track_external_foreground()
+        if self._config.language == "keyboard":
+            self._recording_layout_lang = get_keyboard_layout_language(self._target_hwnd)
+        else:
+            self._recording_layout_lang = None
 
         try:
             self._recorder.start()
@@ -415,6 +421,15 @@ class VoiceController(QObject):
 
         lang = self._config.language
         prio_lang = self._config.priority_language
+        if lang == "keyboard":
+            detected_kl = (
+                self._recording_layout_lang
+                or get_keyboard_layout_language(self._target_hwnd)
+            )
+            if detected_kl:
+                lang = detected_kl
+            else:
+                lang = resolve_priority_language(prio_lang)
         prompt = self._config.initial_prompt
 
         def worker() -> None:

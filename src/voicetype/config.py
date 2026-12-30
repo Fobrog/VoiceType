@@ -28,10 +28,10 @@ class AppConfig:
     floating_y: Optional[int] = None
 
     # Speech recognition settings
-    model_size: str = "large-v3-turbo"  # large-v3-turbo, medium, small, base
-    device: str = "auto"                # "auto", "cuda", "cpu"
+    model_size: str = "large-v3-turbo"  # large-v3-turbo-int8, large-v3-turbo-ru, large-v3-turbo, ...
+    device: str = "auto"                # "auto", "cuda", "vulkan", "cpu"
     compute_type: str = "auto"          # "auto", "float16", "int8_float16", "int8"
-    language: str = "auto"              # "auto", "auto_all", "ru_en", "ru", "en", ...
+    language: str = "keyboard"          # "keyboard" (match layout), "auto" (priority), "ru_en", "auto_all", or ISO code
     priority_language: str = "auto"     # Preferred fallback language in "auto" mode ("auto" = UI language, or ISO code)
     initial_prompt: str = ""            # Optional vocabulary hint (names, terms)
     idle_unload_minutes: int = 5        # Auto-unload from VRAM/RAM after N min idle (0 = never)

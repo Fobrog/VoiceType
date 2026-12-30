@@ -7,7 +7,7 @@
 ;  - Silent auto-update relaunch & full clean uninstaller
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "1.5.0"
+#define MyAppVersion "1.5.1"
 #define MyAppPublisher "VoiceType"
 #define MyAppExeName "VoiceType.exe"
 
@@ -423,7 +423,7 @@ begin
     '  "model_size": "' + ModelVal + '",' + #13#10 +
     '  "device": "' + DeviceVal + '",' + #13#10 +
     '  "compute_type": "auto",' + #13#10 +
-    '  "language": "auto",' + #13#10 +
+    '  "language": "keyboard",' + #13#10 +
     '  "priority_language": "auto",' + #13#10 +
     '  "idle_unload_minutes": 5,' + #13#10 +
     '  "sound_effects": true,' + #13#10 +

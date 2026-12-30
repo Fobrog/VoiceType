@@ -53,6 +53,8 @@ from voicetype.i18n import (  # noqa: E402
 )
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey, key_to_token  # noqa: E402
 from voicetype.system.text_input import (  # noqa: E402
+    get_keyboard_layout_language,
+    hkl_to_whisper_lang,
     is_valid_target_hwnd,
     restore_clipboard_snapshot,
     set_clipboard_text,
@@ -323,6 +325,23 @@ class TestTextInput(unittest.TestCase):
                 self.assertFalse(is_valid_target_hwnd(999, ()))
             with patch("voicetype.system.text_input.get_window_class_name", return_value="Chrome_WidgetWin_1"):
                 self.assertTrue(is_valid_target_hwnd(999, ()))
+
+    def test_keyboard_layout_hkl_mapping(self) -> None:
+        self.assertEqual(hkl_to_whisper_lang(0x04090409), "en")
+        self.assertEqual(hkl_to_whisper_lang(0x04190419), "ru")
+        self.assertEqual(hkl_to_whisper_lang(0x04220422), "uk")
+        self.assertEqual(hkl_to_whisper_lang(0x04070407), "de")
+        self.assertEqual(hkl_to_whisper_lang(0x0C0A040A), "es")
+        self.assertEqual(hkl_to_whisper_lang(0x040C040C), "fr")
+        self.assertEqual(hkl_to_whisper_lang(0x08040804), "zh")
+        self.assertEqual(hkl_to_whisper_lang(0x04110411), "ja")
+        self.assertEqual(hkl_to_whisper_lang(0x041F041F), "tr")
+        self.assertEqual(hkl_to_whisper_lang(0x0C1A0C1A), "sr")
+        self.assertEqual(hkl_to_whisper_lang(0x041A041A), "hr")
+        self.assertIsNone(hkl_to_whisper_lang(0))
+        if sys.platform == "win32":
+            cur = get_keyboard_layout_language()
+            self.assertTrue(cur is None or isinstance(cur, str))
 
     def test_clipboard_snapshot_restore_roundtrip(self) -> None:
         marker = "VoiceType тест буфера 12345"
@@ -818,13 +837,14 @@ class TestI18n(unittest.TestCase):
                 self.assertTrue(format_hotkey("ctrl_r"))
                 dlg = SettingsDialog(AppConfig(ui_language=lang, priority_language="de"), "large-v3-turbo • GPU")
                 self.assertIn(t("settings_title", app="VoiceType"), dlg.windowTitle())
-                self.assertTrue(dlg._prio_lang_combo.isEnabled())
-                self.assertEqual(dlg._prio_lang_combo.currentData(), "de")
-                # Switching speech language away from 'auto' disables priority selector
-                dlg._select_combo_data(dlg._lang_combo, "en")
+                # Default speech language is 'keyboard' -> priority selector disabled until user switches to 'auto'
+                self.assertEqual(dlg._lang_combo.currentData(), "keyboard")
                 self.assertFalse(dlg._prio_lang_combo.isEnabled())
                 dlg._select_combo_data(dlg._lang_combo, "auto")
                 self.assertTrue(dlg._prio_lang_combo.isEnabled())
+                self.assertEqual(dlg._prio_lang_combo.currentData(), "de")
+                dlg._select_combo_data(dlg._lang_combo, "en")
+                self.assertFalse(dlg._prio_lang_combo.isEnabled())
                 dlg.close()
                 dlg.deleteLater()
             tray.hide()
