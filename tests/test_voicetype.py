@@ -95,6 +95,11 @@ class TestConfig(unittest.TestCase):
                 language="ru_en",
                 priority_language="es",
                 ui_font_scale=120,
+                theme_preset="custom",
+                theme_accent="#FF00AA",
+                theme_bg="#101820",
+                theme_text="#FAFAFA",
+                theme_recording="#00E5FF",
                 settings_width=700,
                 settings_height=820,
                 idle_unload_minutes=10,
@@ -112,6 +117,11 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.language, "ru_en")
             self.assertEqual(loaded.priority_language, "es")
             self.assertEqual(loaded.ui_font_scale, 120)
+            self.assertEqual(loaded.theme_preset, "custom")
+            self.assertEqual(loaded.theme_accent, "#FF00AA")
+            self.assertEqual(loaded.theme_bg, "#101820")
+            self.assertEqual(loaded.theme_text, "#FAFAFA")
+            self.assertEqual(loaded.theme_recording, "#00E5FF")
             self.assertEqual(loaded.settings_width, 700)
             self.assertEqual(loaded.settings_height, 820)
             self.assertEqual(loaded.idle_unload_minutes, 10)
@@ -495,6 +505,85 @@ class TestUI(unittest.TestCase):
         dlg.set_font_scale(MIN_FONT_SCALE)
         self.assertFalse(dlg._zoom_out_btn.isEnabled())
         self.assertTrue(dlg._zoom_in_btn.isEnabled())
+
+        dlg.close()
+        dlg.deleteLater()
+        _QT_APP.processEvents()
+
+    def test_custom_color_themes_apply_across_all_ui_components(self) -> None:
+        from voicetype.ui.theme import (
+            THEME_PRESETS,
+            contrast_text,
+            detect_matching_preset,
+            normalize_hex,
+            resolve_theme,
+        )
+
+        self.assertEqual(normalize_hex("10b981", "#000000"), "#10B981")
+        self.assertEqual(normalize_hex("not-a-color", "#123456"), "#123456")
+        self.assertEqual(contrast_text("#FFFFFF"), "#0F172A")
+        self.assertEqual(contrast_text("#111420"), "#FFFFFF")
+
+        light_th = resolve_theme("light")
+        self.assertTrue(light_th.is_light)
+        self.assertEqual(light_th.bg, THEME_PRESETS["light"]["bg"])
+        self.assertIn("#F1F5F9", build_dark_style(100, theme=light_th))
+
+        previews: list = []
+        dlg = SettingsDialog(AppConfig(), "GPU")
+        dlg.theme_preview_changed.connect(previews.append)
+
+        # Switching preset updates all 4 color swatches and emits live preview
+        dlg.apply_theme_preset("emerald")
+        self.assertEqual(dlg._theme_preset, "emerald")
+        self.assertEqual(dlg._theme_colors["accent"], "#10B981")
+        self.assertEqual(dlg._theme_combo.currentData(), "emerald")
+        self.assertGreaterEqual(len(previews), 1)
+
+        # Setting a custom color automatically switches preset selector to 'custom'
+        dlg.set_custom_color("accent", "#ff55aa")
+        self.assertEqual(dlg._theme_colors["accent"], "#FF55AA")
+        self.assertEqual(dlg._theme_preset, "custom")
+        self.assertEqual(dlg._theme_combo.currentData(), "custom")
+        self.assertIn("#FF55AA", dlg.styleSheet())
+
+        # Applying theme to FloatingMicButton, ModelProgressWindow, and VoiceTray works cleanly
+        custom_th = previews[-1]
+        self.assertEqual(detect_matching_preset(custom_th.accent, custom_th.bg, custom_th.text, custom_th.recording), "custom")
+
+        pill = FloatingMicButton("Right Ctrl", theme=custom_th)
+        pill.apply_theme(light_th)
+        self.assertEqual(pill._theme.bg, light_th.bg)
+        pill.close()
+        pill.deleteLater()
+
+        prog = ModelProgressWindow(scale_pct=100, theme=custom_th)
+        prog.apply_theme(light_th)
+        self.assertIn(light_th.surface, prog._card.styleSheet())
+        prog.close()
+        prog.deleteLater()
+
+        tray = VoiceTray(
+            on_toggle_recording=lambda: None,
+            on_open_settings=lambda: None,
+            on_toggle_floating=lambda: None,
+            on_set_floating_mode=lambda m: None,
+            on_toggle_auto_enter=lambda: None,
+            on_unload_vram=lambda: None,
+            on_check_updates=lambda: None,
+            on_replay_history=lambda txt: None,
+            on_quit=lambda: None,
+            theme=custom_th,
+        )
+        tray.apply_theme(light_th)
+        self.assertIn(light_th.surface, tray.context_menu().styleSheet())
+        tray.hide()
+        tray.deleteLater()
+
+        # Reset restores default midnight preset
+        dlg._reset_theme_colors()
+        self.assertEqual(dlg._theme_preset, "midnight")
+        self.assertEqual(dlg._theme_colors["accent"], "#6366F1")
 
         dlg.close()
         dlg.deleteLater()

@@ -26,6 +26,7 @@ from voicetype.core.speech import WhisperTranscriber
 from voicetype.ui.floating_button import FloatingMicButton
 from voicetype.ui.progress_window import ModelProgressWindow
 from voicetype.ui.settings_dialog import SettingsDialog
+from voicetype.ui.theme import ThemePalette, theme_from_config
 from voicetype.ui.tray import VoiceTray
 from voicetype.system.uninstall import delete_whisper_models, format_size, schedule_self_uninstall
 from voicetype.system.updater import UpdateInfo, check_for_update, download_and_launch_installer
@@ -77,8 +78,12 @@ class VoiceController(QObject):
         )
         self._transcriber = WhisperTranscriber()
 
-        # UI: Floating button + System tray
-        self._floating = FloatingMicButton(hotkey_label=format_hotkey(self._config.hotkey))
+        # UI: Floating button + System tray (styled with saved color theme)
+        initial_theme = theme_from_config(self._config)
+        self._floating = FloatingMicButton(
+            hotkey_label=format_hotkey(self._config.hotkey),
+            theme=initial_theme,
+        )
         self._floating.restore_position(self._config.floating_x, self._config.floating_y)
         self._floating.clicked.connect(self._on_floating_clicked)
         self._floating.hide_requested.connect(self._on_floating_hide_clicked)
@@ -96,11 +101,15 @@ class VoiceController(QObject):
             on_check_updates=lambda: self.check_updates_async(manual=True),
             on_replay_history=self._replay_history_item,
             on_quit=self.shutdown,
+            theme=initial_theme,
             parent=self,
         )
         self._tray.apply_scale(self._config.ui_font_scale)
         self._tray.show()
-        self._progress_win = ModelProgressWindow(scale_pct=self._config.ui_font_scale)
+        self._progress_win = ModelProgressWindow(
+            scale_pct=self._config.ui_font_scale,
+            theme=initial_theme,
+        )
         self._progress_win.retry_requested.connect(
             lambda: self._load_model_async(show_toast=True, skip_warmup=False)
         )
@@ -701,6 +710,11 @@ class VoiceController(QObject):
 
     # --- Settings & Uninstall ---
 
+    def _apply_theme_to_ui(self, theme: ThemePalette) -> None:
+        self._floating.apply_theme(theme)
+        self._tray.apply_theme(theme)
+        self._progress_win.apply_theme(theme)
+
     def open_settings(self) -> None:
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
             self._settings_dialog.raise_()
@@ -713,6 +727,7 @@ class VoiceController(QObject):
         dlg = SettingsDialog(self._config, self._transcriber.backend_label)
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
+        dlg.theme_preview_changed.connect(self._apply_theme_to_ui)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
         dlg.finished.connect(self._on_settings_closed)
@@ -723,6 +738,8 @@ class VoiceController(QObject):
     def _on_settings_closed(self) -> None:
         self._settings_dialog = None
         self._hotkeys.set_paused(False)
+        # Ensure live preview reverts cleanly if user clicked Cancel
+        self._apply_theme_to_ui(theme_from_config(self._config))
 
     def _apply_new_config(self, new_cfg: AppConfig) -> None:
         old_model = self._config.model_size
@@ -734,6 +751,7 @@ class VoiceController(QObject):
         self._config.save()
 
         set_language(new_cfg.ui_language)
+        self._apply_theme_to_ui(theme_from_config(new_cfg))
         self._tray.retranslate_ui()
         self._tray.apply_scale(new_cfg.ui_font_scale)
         self._progress_win.retranslate_ui()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Callable, List
+from typing import Callable, List, Optional
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
@@ -10,9 +10,10 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from voicetype import APP_NAME
 from voicetype.i18n import t
+from voicetype.ui.theme import ThemePalette, contrast_text, resolve_theme
 
 
-def make_tray_icon(color_hex: str) -> QIcon:
+def make_tray_icon(color_hex: str, fg_hex: Optional[str] = None) -> QIcon:
     """Render a crisp 64x64 microphone badge icon in the requested state color."""
     size = 64
     pix = QPixmap(size, size)
@@ -21,17 +22,19 @@ def make_tray_icon(color_hex: str) -> QIcon:
     p = QPainter(pix)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
+    fg_col = QColor(fg_hex or contrast_text(color_hex))
+
     # Background circle
     p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(color_hex))
     p.drawEllipse(QRectF(4, 4, 56, 56))
 
-    # White mic body
-    p.setBrush(QColor(255, 255, 255))
+    # Contrasting mic body
+    p.setBrush(fg_col)
     p.drawRoundedRect(QRectF(25, 14, 14, 22), 7, 7)
 
     # Mic cradle & stem
-    pen = QPen(QColor(255, 255, 255), 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+    pen = QPen(fg_col, 4.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
     p.setPen(pen)
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawArc(QRectF(19, 22, 26, 20), 180 * 16, 180 * 16)
@@ -66,6 +69,7 @@ class VoiceTray(QSystemTrayIcon):
         on_check_updates: Callable[[], None],
         on_replay_history: Callable[[str], None],
         on_quit: Callable[[], None],
+        theme: Optional[ThemePalette] = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -79,7 +83,8 @@ class VoiceTray(QSystemTrayIcon):
         self._on_replay_history = on_replay_history
         self._on_quit = on_quit
 
-        self._icons = {k: make_tray_icon(v) for k, v in self.STATE_COLORS.items()}
+        self._theme: ThemePalette = theme or resolve_theme()
+        self._icons = self._build_state_icons(self._theme)
         self._last_state: str = "loading"
         self._last_is_visible: bool = True
         self._last_unload_enabled: bool = False
@@ -152,16 +157,23 @@ class VoiceTray(QSystemTrayIcon):
         self.setContextMenu(self._menu)
         self.activated.connect(self._on_activated)
 
+    def _build_state_icons(self, theme: ThemePalette) -> dict[str, QIcon]:
+        colors = dict(self.STATE_COLORS)
+        colors["idle"] = theme.accent
+        colors["recording"] = theme.recording
+        return {k: make_tray_icon(v) for k, v in colors.items()}
+
     def _build_menu_css(self, scale_pct: int) -> str:
+        th = self._theme
         s = max(80, min(150, int(scale_pct or 100))) / 100.0
         pt = round(9.0 * s, 1)
         pad_v = max(5, int(round(7 * s)))
         pad_h = max(14, int(round(18 * s)))
         return f"""
             QMenu {{
-                background-color: #161925;
-                color: #F1F5F9;
-                border: 1px solid #334155;
+                background-color: {th.surface};
+                color: {th.text};
+                border: 1px solid {th.border_strong};
                 border-radius: 8px;
                 padding: 6px;
                 font-family: 'Segoe UI';
@@ -172,14 +184,24 @@ class VoiceTray(QSystemTrayIcon):
                 border-radius: 5px;
             }}
             QMenu::item:selected {{
-                background-color: #312E81;
+                background-color: {th.accent_sel_bg};
+                color: {th.accent_sel_fg};
+            }}
+            QMenu::item:disabled {{
+                color: {th.text_subtle};
             }}
             QMenu::separator {{
                 height: 1px;
-                background: #273043;
+                background: {th.border};
                 margin: 5px 8px;
             }}
         """
+
+    def apply_theme(self, theme: ThemePalette) -> None:
+        self._theme = theme
+        self._icons = self._build_state_icons(theme)
+        self.setIcon(self._icons.get(self._last_state, self._icons["idle"]))
+        self._apply_menu_style(self._menu_scale)
 
     def _apply_menu_style(self, scale_pct: int) -> None:
         self._menu_scale = max(80, min(150, int(scale_pct or 100)))

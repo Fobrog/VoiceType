@@ -36,7 +36,7 @@
 | 🎮 **0% Idle CPU & Smart VRAM Unload** | Zero background CPU load; frees **~1.6 GB VRAM** automatically after 5 min of inactivity for games and wakes up instantly while you speak |
 | 🎛️ **Non-Intrusive Floating Pill** | Live voice equalizer that never steals cursor focus, freely draggable, hideable via `×`, tray click, or **"Only while recording"** mode |
 | 📋 **Clipboard Safe** | Pastes reliably in any keyboard layout and automatically restores your previous clipboard (text & screenshots) |
-| 🔍 **Resizable Settings + Font Zoom** | Resize the Settings window freely and scale UI font from **80% to 150%** (`A−` / `A+` or `Ctrl + Wheel`) |
+| 🔍 **Resizable Settings + Custom Colors** | Resize Settings freely, scale UI font **80%–150%** (`A−` / `A+`), and customize app colors with **7 built-in themes + custom color pickers** |
 | 🔄 **One-Click Auto-Updates & Clean Uninstall** | Checks GitHub Releases automatically, keeps your settings & models, and removes everything cleanly when you uninstall |
 
 ---
@@ -134,7 +134,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 | 🎮 **0% нагрузки в фоне и экономия VRAM** | В ожидании не грузит процессор; через 5 минут простоя освобождает **~1.6 ГБ видеопамяти** для игр и мгновенно просыпается, пока вы говорите |
 | 🎛️ **Удобная плавающая кнопка** | Живой эквалайзер, не забирает фокус у поля ввода, свободно перетаскивается, скрывается крестиком `×`, кликом по трею или автоматически (**«Только при записи»**) |
 | 📋 **Бережная работа с буфером обмена** | Надёжно вставляет текст в любой раскладке (RU / EN) и возвращает обратно ваш буфер обмена (включая скриншоты) |
-| 🔍 **Удобные Настройки с масштабом шрифта** | Окно Настроек свободно растягивается, а шрифт меняется от **80% до 150%** кнопками `A−` / `A+` или `Ctrl + колесо мыши` |
+| 🔍 **Настройки с масштабом и своими цветами** | Окно Настроек растягивается, шрифт меняется от **80% до 150%**, а цвета программы настраиваются через **7 готовых тем и палитру цветов** |
 | 🔄 **Автообновление и чистое удаление** | Сама проверяет релизы на GitHub, обновляется в один клик с сохранением настроек и моделей, и удаляется полностью без мусора |
 
 ---
@@ -212,6 +212,14 @@ VoiceType сам автоматически переключается по це
 Нажмите **Настройки → Удалить приложение...** или удалите через стандартную **«Установку и удаление программ» Windows**. Деинсталлятор удалит программу, ярлыки, автозапуск и предложит удалить скачанные модели Whisper и библиотеки CUDA — на диске не останется лишних файлов.
 
 </details>
+
+---
+
+### 🔐 Security & Code Signing Policy
+
+- **License:** [MIT License](LICENSE) — 100% open-source, no closed-source modules, telemetry, or adware.
+- **Build provenance:** Official release installers (`VoiceType_Setup.exe`) and SHA-256 checksums (`SHA256SUMS.txt`) are built exclusively by automated [GitHub Actions](.github/workflows/release.yml) from signed/tagged commits in `Fobrog/VoiceType`.
+- **Code signing:** Free open-source Windows code signing is configured for [SignPath.io](https://signpath.io), with certificates provided by the [SignPath Foundation](https://signpath.org) (`VoiceType_Setup.exe` release builds only; third-party runtime downloads are not re-signed). Maintainer & release approver: `Fobrog`.
 
 ---
 

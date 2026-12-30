@@ -142,6 +142,39 @@ jobs:
             Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
           }
 
+      - name: Upload unsigned installer for SignPath (when configured)
+        id: upload-unsigned
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-installer
+          path: setup\VoiceType_Setup.exe
+          retention-days: 1
+
+      - name: Sign VoiceType_Setup.exe with SignPath Foundation (free OSS signing)
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORG_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'voicetype' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-output
+
+      - name: Use SignPath-signed installer
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' && secrets.SIGNPATH_ORG_ID != '' }}
+        shell: pwsh
+        run: |
+          $signedZip = Get-ChildItem "signed-output" -Filter "*.zip" -Recurse | Select-Object -First 1
+          if ($signedZip) {
+            Expand-Archive -Path $signedZip.FullName -DestinationPath "signed-output\unpacked" -Force
+          }
+          $signed = Get-ChildItem "signed-output" -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $signed) { throw "Signed installer not found in signed-output" }
+          Copy-Item -Path $signed.FullName -Destination "setup\VoiceType_Setup.exe" -Force
+
       - name: Generate SHA-256 checksum
         shell: pwsh
         run: |

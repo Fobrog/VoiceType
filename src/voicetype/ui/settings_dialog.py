@@ -9,10 +9,11 @@ import numpy as np
 import sounddevice as sd
 from pynput import keyboard as pynput_kb
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QColorDialog,
     QComboBox,
     QDialog,
     QFormLayout,
@@ -42,6 +43,17 @@ from voicetype.i18n import (
 from voicetype.system.hotkeys import format_hotkey, key_to_token
 from voicetype.system.text_input import is_autostart_enabled
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
+from voicetype.ui.theme import (
+    DEFAULT_THEME_PRESET,
+    THEME_PRESETS,
+    ThemePalette,
+    contrast_text,
+    detect_matching_preset,
+    normalize_hex,
+    resolve_theme,
+    theme_from_config,
+    theme_preset_choices,
+)
 
 MIN_FONT_SCALE = 80
 MAX_FONT_SCALE = 150
@@ -56,7 +68,8 @@ def clamp_font_scale(scale_pct: int) -> int:
     return max(MIN_FONT_SCALE, min(MAX_FONT_SCALE, val))
 
 
-def build_dark_style(scale_pct: int = 100) -> str:
+def build_dark_style(scale_pct: int = 100, theme: Optional[ThemePalette] = None) -> str:
+    th = theme or resolve_theme()
     s = clamp_font_scale(scale_pct) / 100.0
     base_pt = round(9.5 * s, 1)
     title_pt = round(14.0 * s, 1)
@@ -75,121 +88,122 @@ def build_dark_style(scale_pct: int = 100) -> str:
 
     return f"""
 QDialog {{
-    background-color: #111420;
-    color: #F1F5F9;
+    background-color: {th.bg};
+    color: {th.text};
     font-family: 'Segoe UI';
     font-size: {base_pt}pt;
 }}
 QWidget#ScrollContent {{
-    background-color: #111420;
+    background-color: {th.bg};
 }}
 QScrollArea {{
     background-color: transparent;
     border: none;
 }}
 QScrollBar:vertical {{
-    background: #111420;
+    background: {th.bg};
     width: 9px;
     margin: 2px 0px 2px 0px;
 }}
 QScrollBar::handle:vertical {{
-    background: #2E3754;
+    background: {th.scroll_handle};
     min-height: 28px;
     border-radius: 4px;
 }}
 QScrollBar::handle:vertical:hover {{
-    background: #4F46E5;
+    background: {th.accent};
 }}
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
     height: 0px;
 }}
 QLabel {{
-    color: #CBD5E1;
+    color: {th.text_muted};
     font-size: {base_pt}pt;
 }}
 QLabel#TitleLabel {{
-    color: #F8FAFC;
+    color: {th.text};
     font-size: {title_pt}pt;
     font-weight: 700;
 }}
 QLabel#SectionLabel {{
-    color: #818CF8;
+    color: {th.accent_light};
     font-size: {sec_pt}pt;
     font-weight: 700;
     margin-top: 6px;
 }}
 QLabel#SubtleLabel {{
-    color: #64748B;
+    color: {th.text_subtle};
     font-size: {sub_pt}pt;
 }}
 QFrame#Card {{
-    background-color: #181C2C;
-    border: 1px solid #262D45;
+    background-color: {th.surface};
+    border: 1px solid {th.border};
     border-radius: 10px;
 }}
 QComboBox, QLineEdit {{
-    background-color: #0F121D;
-    color: #F1F5F9;
-    border: 1px solid #2E3754;
+    background-color: {th.input_bg};
+    color: {th.text};
+    border: 1px solid {th.border_strong};
     border-radius: 6px;
     padding: {in_pad_v}px {in_pad_h}px;
     min-height: {in_min_h}px;
     font-size: {base_pt}pt;
 }}
 QComboBox:hover, QLineEdit:hover {{
-    border-color: #6366F1;
+    border-color: {th.accent};
 }}
 QComboBox:disabled {{
-    background-color: #0B0D15;
-    color: #64748B;
-    border-color: #1E2438;
+    background-color: {th.disabled_bg};
+    color: {th.text_subtle};
+    border-color: {th.border};
 }}
 QComboBox QAbstractItemView {{
-    background-color: #181C2C;
-    color: #F1F5F9;
-    selection-background-color: #4338CA;
-    border: 1px solid #334155;
+    background-color: {th.surface};
+    color: {th.text};
+    selection-background-color: {th.accent_sel_bg};
+    selection-color: {th.accent_sel_fg};
+    border: 1px solid {th.border_strong};
     font-size: {base_pt}pt;
 }}
 QPushButton {{
-    background-color: #232942;
-    color: #F1F5F9;
-    border: 1px solid #364166;
+    background-color: {th.btn_bg};
+    color: {th.text};
+    border: 1px solid {th.border_strong};
     border-radius: 7px;
     padding: {btn_pad_v}px {btn_pad_h}px;
     font-weight: 600;
     font-size: {base_pt}pt;
 }}
 QPushButton:hover {{
-    background-color: #2D3554;
-    border-color: #6366F1;
+    background-color: {th.btn_hover};
+    border-color: {th.accent};
 }}
 QPushButton:disabled {{
-    background-color: #151926;
-    color: #475569;
-    border-color: #22293F;
+    background-color: {th.btn_disabled_bg};
+    color: {th.text_subtle};
+    border-color: {th.border};
 }}
 QPushButton#PrimaryBtn {{
-    background-color: #4F46E5;
-    border-color: #6366F1;
-    color: #FFFFFF;
+    background-color: {th.accent};
+    border-color: {th.accent_light};
+    color: {th.accent_fg};
     padding: {pri_pad_v}px {pri_pad_h}px;
 }}
 QPushButton#PrimaryBtn:hover {{
-    background-color: #4338CA;
+    background-color: {th.accent_hover};
 }}
 QPushButton#CaptureActive {{
-    background-color: #991B1B;
-    border-color: #EF4444;
-    color: #FFFFFF;
+    background-color: {th.recording};
+    border-color: {th.recording};
+    color: {contrast_text(th.recording)};
 }}
 QPushButton#DangerBtn {{
-    background-color: #2A161A;
-    border-color: #7F1D1D;
-    color: #FCA5A5;
+    background-color: {th.danger_bg};
+    border-color: {th.danger_border};
+    color: {th.danger_text};
 }}
 QPushButton#DangerBtn:hover {{
-    background-color: #7F1D1D;
+    background-color: {th.danger_hover_bg};
     border-color: #EF4444;
     color: #FFFFFF;
 }}
@@ -200,43 +214,43 @@ QPushButton#PresetBtn {{
     border-radius: 5px;
 }}
 QPushButton#ZoomBtn {{
-    background-color: #1B2136;
-    border: 1px solid #303A5C;
+    background-color: {th.surface};
+    border: 1px solid {th.border_strong};
     border-radius: 6px;
     padding: 3px 8px;
     font-size: {sub_pt}pt;
     font-weight: 600;
-    color: #E2E8F0;
+    color: {th.text};
 }}
 QPushButton#ZoomBtn:hover {{
-    background-color: #283150;
-    border-color: #6366F1;
+    background-color: {th.btn_hover};
+    border-color: {th.accent};
 }}
 QCheckBox {{
     spacing: 8px;
-    color: #E2E8F0;
+    color: {th.text};
     font-size: {base_pt}pt;
 }}
 QCheckBox::indicator {{
     width: {cb_px}px;
     height: {cb_px}px;
     border-radius: 4px;
-    border: 1px solid #475569;
-    background: #0F121D;
+    border: 1px solid {th.border_strong};
+    background: {th.input_bg};
 }}
 QCheckBox::indicator:checked {{
-    background: #4F46E5;
-    border-color: #818CF8;
+    background: {th.accent};
+    border-color: {th.accent_light};
 }}
 QProgressBar {{
-    background-color: #0F121D;
-    border: 1px solid #2E3754;
+    background-color: {th.input_bg};
+    border: 1px solid {th.border_strong};
     border-radius: 5px;
     height: {bar_h}px;
     text-align: center;
 }}
 QProgressBar::chunk {{
-    background-color: #10B981;
+    background-color: {th.accent};
     border-radius: 4px;
 }}
 """
@@ -328,12 +342,12 @@ def _idle_unload_list():
 class UninstallConfirmDialog(QDialog):
     """Confirmation dialog letting the user choose what to remove."""
 
-    def __init__(self, parent=None, scale_pct: int = 100) -> None:
+    def __init__(self, parent=None, scale_pct: int = 100, theme: Optional[ThemePalette] = None) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("uninst_title", app=APP_NAME))
         self.setModal(True)
         self.setMinimumWidth(int(round(420 * clamp_font_scale(scale_pct) / 100.0)))
-        self.setStyleSheet(build_dark_style(scale_pct))
+        self.setStyleSheet(build_dark_style(scale_pct, theme=theme))
 
         app_bytes, models_bytes = get_cleanup_sizes()
 
@@ -385,6 +399,7 @@ class SettingsDialog(QDialog):
     """Settings modal dialog. Emits `config_saved` when user clicks Save."""
 
     config_saved = Signal(object)
+    theme_preview_changed = Signal(object)
     uninstall_requested = Signal(bool, bool)  # (remove_models, remove_app_dir)
     check_updates_requested = Signal()
     _captured_hotkey_sig = Signal(str)
@@ -398,6 +413,18 @@ class SettingsDialog(QDialog):
 
         self._config = copy.deepcopy(config)
         self._font_scale: int = clamp_font_scale(getattr(config, "ui_font_scale", 100))
+        init_theme = theme_from_config(config)
+        self._theme_preset: str = detect_matching_preset(
+            init_theme.accent, init_theme.bg, init_theme.text, init_theme.recording
+        )
+        self._theme_colors: dict[str, str] = {
+            "accent": init_theme.accent,
+            "bg": init_theme.bg,
+            "text": init_theme.text,
+            "recording": init_theme.recording,
+        }
+        self._theme: ThemePalette = init_theme
+        self._color_btns: dict[str, QPushButton] = {}
         self._hotkey_value = config.hotkey
         self._capturing = False
         self._capture_listener: Optional[pynput_kb.Listener] = None
@@ -521,6 +548,49 @@ class SettingsDialog(QDialog):
         form1.addRow(t("lbl_ui_lang"), self._ui_lang_combo)
 
         root.addWidget(card1)
+
+        # --- Section 1b: Appearance & Colors ---
+        sec_app = QLabel(t("sec_appearance"))
+        sec_app.setObjectName("SectionLabel")
+        root.addWidget(sec_app)
+
+        card_app = QFrame()
+        card_app.setObjectName("Card")
+        form_app = QFormLayout(card_app)
+        form_app.setContentsMargins(14, 12, 14, 12)
+        form_app.setSpacing(9)
+
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(6)
+        self._theme_combo = QComboBox()
+        for val, label in theme_preset_choices(t):
+            self._theme_combo.addItem(label, val)
+        self._select_combo_data(self._theme_combo, self._theme_preset)
+        self._theme_combo.currentIndexChanged.connect(self._on_theme_preset_changed)
+        self._reset_colors_btn = QPushButton(t("btn_reset_colors"))
+        self._reset_colors_btn.setObjectName("PresetBtn")
+        self._reset_colors_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._reset_colors_btn.clicked.connect(self._reset_theme_colors)
+        theme_row.addWidget(self._theme_combo, 1)
+        theme_row.addWidget(self._reset_colors_btn)
+        form_app.addRow(t("lbl_theme_preset"), theme_row)
+
+        swatches_row = QHBoxLayout()
+        swatches_row.setSpacing(6)
+        for key, lbl_key in [
+            ("accent", "color_accent"),
+            ("bg", "color_bg"),
+            ("text", "color_text"),
+            ("recording", "color_recording"),
+        ]:
+            btn = QPushButton(t(lbl_key))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(lambda checked=False, k=key, lk=lbl_key: self._pick_custom_color(k, t(lk)))
+            self._color_btns[key] = btn
+            swatches_row.addWidget(btn)
+        form_app.addRow(t("lbl_custom_colors"), swatches_row)
+
+        root.addWidget(card_app)
 
         # --- Section 2: Microphone ---
         sec2 = QLabel(t("sec_mic"))
@@ -711,7 +781,8 @@ class SettingsDialog(QDialog):
 
     def _apply_font_scale(self, *, adjust_window: bool = False, old_scale: int = 100) -> None:
         s = self._font_scale / 100.0
-        self.setStyleSheet(build_dark_style(self._font_scale))
+        self.setStyleSheet(build_dark_style(self._font_scale, theme=self._theme))
+        self._refresh_color_buttons()
         self._hotkey_btn.setMinimumWidth(int(round(190 * s)))
         self._refresh_mic_btn.setFixedWidth(max(30, int(round(36 * s))))
         self._mic_test_btn.setFixedWidth(max(86, int(round(104 * s))))
@@ -729,6 +800,83 @@ class SettingsDialog(QDialog):
                 target_w = min(max(460, target_w), int(geo.width() * 0.92))
                 target_h = min(max(420, target_h), int(geo.height() * 0.90))
             self.resize(target_w, target_h)
+
+    def _refresh_color_buttons(self) -> None:
+        s = self._font_scale / 100.0
+        pt = round(8.3 * s, 1)
+        pad_v = max(4, int(round(5 * s)))
+        pad_h = max(6, int(round(8 * s)))
+        border = self._theme.border_strong
+        for key, btn in self._color_btns.items():
+            hex_col = self._theme_colors[key]
+            fg_col = contrast_text(hex_col)
+            btn.setToolTip(hex_col)
+            btn.setStyleSheet(
+                f"QPushButton {{ background-color: {hex_col}; color: {fg_col}; "
+                f"border: 1px solid {border}; border-radius: 6px; "
+                f"padding: {pad_v}px {pad_h}px; font-size: {pt}pt; font-weight: 600; }}"
+                f"QPushButton:hover {{ border: 2px solid {self._theme.accent}; }}"
+            )
+
+    def _apply_live_theme(self, *, emit_preview: bool = True) -> None:
+        self._theme = resolve_theme(
+            self._theme_preset,
+            accent=self._theme_colors["accent"],
+            bg=self._theme_colors["bg"],
+            text=self._theme_colors["text"],
+            recording=self._theme_colors["recording"],
+        )
+        self.setStyleSheet(build_dark_style(self._font_scale, theme=self._theme))
+        self._refresh_color_buttons()
+        if emit_preview:
+            self.theme_preview_changed.emit(self._theme)
+
+    def apply_theme_preset(self, preset_key: str) -> None:
+        """Select a built-in theme preset and live-preview it immediately."""
+        if preset_key not in THEME_PRESETS:
+            return
+        self._theme_preset = preset_key
+        preset = THEME_PRESETS[preset_key]
+        for k in ("accent", "bg", "text", "recording"):
+            self._theme_colors[k] = preset[k].upper()
+        was_blocked = self._theme_combo.blockSignals(True)
+        try:
+            self._select_combo_data(self._theme_combo, preset_key)
+        finally:
+            self._theme_combo.blockSignals(was_blocked)
+        self._apply_live_theme(emit_preview=True)
+
+    def set_custom_color(self, key: str, hex_color: str) -> None:
+        """Update one custom theme color (accent/bg/text/recording) and live-preview."""
+        if key not in self._theme_colors:
+            return
+        self._theme_colors[key] = normalize_hex(hex_color, self._theme_colors[key])
+        self._theme_preset = detect_matching_preset(
+            self._theme_colors["accent"],
+            self._theme_colors["bg"],
+            self._theme_colors["text"],
+            self._theme_colors["recording"],
+        )
+        was_blocked = self._theme_combo.blockSignals(True)
+        try:
+            self._select_combo_data(self._theme_combo, self._theme_preset)
+        finally:
+            self._theme_combo.blockSignals(was_blocked)
+        self._apply_live_theme(emit_preview=True)
+
+    def _on_theme_preset_changed(self) -> None:
+        key = self._theme_combo.currentData() or DEFAULT_THEME_PRESET
+        if key in THEME_PRESETS:
+            self.apply_theme_preset(key)
+
+    def _pick_custom_color(self, key: str, display_name: str) -> None:
+        initial = QColor(self._theme_colors[key])
+        chosen = QColorDialog.getColor(initial, self, t("dlg_pick_color", name=display_name))
+        if chosen.isValid():
+            self.set_custom_color(key, chosen.name().upper())
+
+    def _reset_theme_colors(self) -> None:
+        self.apply_theme_preset(DEFAULT_THEME_PRESET)
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -964,7 +1112,7 @@ class SettingsDialog(QDialog):
     def _on_uninstall_clicked(self) -> None:
         self._stop_hotkey_capture()
         self._stop_mic_test()
-        dlg = UninstallConfirmDialog(self, scale_pct=self._font_scale)
+        dlg = UninstallConfirmDialog(self, scale_pct=self._font_scale, theme=self._theme)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             rm_models = dlg.remove_models_cb.isChecked()
             rm_app = dlg.remove_app_cb.isChecked()
@@ -983,6 +1131,11 @@ class SettingsDialog(QDialog):
         self._config.show_floating_button = self._config.floating_mode != "hidden"
         self._config.ui_language = self._ui_lang_combo.currentData() or "auto"
         self._config.ui_font_scale = self._font_scale
+        self._config.theme_preset = self._theme_preset
+        self._config.theme_accent = self._theme_colors["accent"]
+        self._config.theme_bg = self._theme_colors["bg"]
+        self._config.theme_text = self._theme_colors["text"]
+        self._config.theme_recording = self._theme_colors["recording"]
         self._config.settings_width = int(self.width())
         self._config.settings_height = int(self.height())
         self._config.input_device = dev_idx

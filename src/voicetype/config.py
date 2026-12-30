@@ -47,6 +47,13 @@ class AppConfig:
     restore_clipboard: bool = True      # Restore previous clipboard text after paste
     paste_delay_ms: int = 80            # Small delay before Ctrl+V
 
+    # Appearance / color theme settings
+    theme_preset: str = "midnight"      # "midnight", "emerald", "ocean", "crimson", "amber", "violet", "light", "custom"
+    theme_accent: str = "#6366F1"       # Accent color (buttons, hover borders, pill idle badge, tray icon)
+    theme_bg: str = "#111420"           # Main background color (Settings, pill, progress card, tray menu)
+    theme_text: str = "#F1F5F9"         # Primary text color
+    theme_recording: str = "#EF4444"    # Active recording color (pill halo/waveform, tray icon)
+
     # System & updates settings
     ui_language: str = "auto"           # "auto" (Windows UI lang) or "en", "ru", "uk", "es", "de", "fr", "pt", "zh", "ja", "tr"
     ui_font_scale: int = 100            # Settings / UI scale percentage (80..150)

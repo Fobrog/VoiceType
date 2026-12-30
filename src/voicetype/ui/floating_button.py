@@ -21,6 +21,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QWidget
 
 from voicetype.i18n import t
+from voicetype.ui.theme import ThemePalette, contrast_text, resolve_theme
 
 # Win32 constants for non-activating floating overlay
 GWL_EXSTYLE = -20
@@ -108,7 +109,7 @@ class FloatingMicButton(QWidget):
     STATE_DONE = "done"
     STATE_ERROR = "error"
 
-    def __init__(self, hotkey_label: str = "") -> None:
+    def __init__(self, hotkey_label: str = "", theme: Optional[ThemePalette] = None) -> None:
         super().__init__(
             None,
             Qt.WindowType.FramelessWindowHint
@@ -122,6 +123,7 @@ class FloatingMicButton(QWidget):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
         self.setFixedSize(196, 52)
 
+        self._theme: ThemePalette = theme or resolve_theme()
         self._state: str = self.STATE_LOADING
         self._hotkey_label: str = hotkey_label or t("key_ctrl_r")
         self._status_text: str = t("float_loading")
@@ -230,6 +232,10 @@ class FloatingMicButton(QWidget):
             except Exception:
                 pass
         return super().nativeEvent(eventType, message)
+
+    def apply_theme(self, theme: ThemePalette) -> None:
+        self._theme = theme
+        self.update()
 
     def set_hotkey_label(self, label: str) -> None:
         self._hotkey_label = label
@@ -374,44 +380,58 @@ class FloatingMicButton(QWidget):
         rect = QRectF(margin, margin, self.width() - margin * 2, self.height() - margin * 2)
         radius = rect.height() / 2.0
 
+        th = self._theme
+
         # State palette
         if self._state == self.STATE_RECORDING:
-            accent = QColor(239, 68, 68)        # Crimson red
-            bg_top = QColor(38, 16, 22, 238)
-            bg_bot = QColor(24, 12, 16, 242)
+            accent = QColor(th.recording)
+            bg_top = QColor(th.recording_bg_top)
+            bg_top.setAlpha(240)
+            bg_bot = QColor(th.recording_bg_bot)
+            bg_bot.setAlpha(244)
             pulse = 0.55 + 0.45 * math.sin(self._phase * 0.9)
-            border_color = QColor(248, 113, 113, int(150 + 95 * pulse))
+            border_color = QColor(th.recording)
+            border_color.setAlpha(int(155 + 95 * pulse))
+            icon_fg = QColor(contrast_text(th.recording))
         elif self._state == self.STATE_TRANSCRIBING:
             accent = QColor(168, 85, 247)       # Violet
-            bg_top = QColor(28, 20, 44, 238)
-            bg_bot = QColor(18, 14, 30, 242)
-            border_color = QColor(192, 132, 252, 200)
+            bg_top = QColor(245, 240, 255, 242) if th.is_light else QColor(28, 20, 44, 238)
+            bg_bot = QColor(235, 226, 252, 245) if th.is_light else QColor(18, 14, 30, 242)
+            border_color = QColor(168, 85, 247, 205)
+            icon_fg = QColor(255, 255, 255)
         elif self._state == self.STATE_LOADING:
             accent = QColor(245, 158, 11)       # Amber
-            bg_top = QColor(34, 26, 16, 235)
-            bg_bot = QColor(22, 18, 12, 240)
-            border_color = QColor(251, 191, 36, 180)
+            bg_top = QColor(255, 250, 235, 242) if th.is_light else QColor(34, 26, 16, 235)
+            bg_bot = QColor(254, 243, 199, 245) if th.is_light else QColor(22, 18, 12, 240)
+            border_color = QColor(245, 158, 11, 195)
+            icon_fg = QColor(255, 255, 255)
         elif self._state == self.STATE_DONE:
             accent = QColor(16, 185, 129)       # Emerald
-            bg_top = QColor(14, 36, 28, 238)
-            bg_bot = QColor(10, 24, 20, 242)
-            border_color = QColor(52, 211, 153, 210)
+            bg_top = QColor(236, 253, 245, 242) if th.is_light else QColor(14, 36, 28, 238)
+            bg_bot = QColor(209, 250, 229, 245) if th.is_light else QColor(10, 24, 20, 242)
+            border_color = QColor(16, 185, 129, 210)
+            icon_fg = QColor(255, 255, 255)
         elif self._state == self.STATE_ERROR:
             accent = QColor(249, 115, 22)       # Orange
-            bg_top = QColor(42, 22, 14, 238)
-            bg_bot = QColor(28, 16, 12, 242)
-            border_color = QColor(251, 146, 60, 210)
+            bg_top = QColor(255, 247, 237, 242) if th.is_light else QColor(42, 22, 14, 238)
+            bg_bot = QColor(255, 237, 213, 245) if th.is_light else QColor(28, 16, 12, 242)
+            border_color = QColor(249, 115, 22, 210)
+            icon_fg = QColor(255, 255, 255)
         else:  # IDLE
-            accent = QColor(99, 102, 241)       # Indigo
-            bg_top = QColor(26, 29, 42, 228 if not self._hovered else 244)
-            bg_bot = QColor(16, 18, 28, 234 if not self._hovered else 248)
-            border_color = QColor(129, 140, 248, 115 if not self._hovered else 200)
+            accent = QColor(th.accent)
+            bg_top = QColor(th.pill_bg_top)
+            bg_top.setAlpha(232 if not self._hovered else 246)
+            bg_bot = QColor(th.pill_bg_bot)
+            bg_bot.setAlpha(238 if not self._hovered else 250)
+            border_color = QColor(th.accent_light)
+            border_color.setAlpha(130 if not self._hovered else 215)
+            icon_fg = QColor(th.accent_fg)
 
         # Outer soft shadow/glow ring
         glow_path = QPainterPath()
         glow_path.addRoundedRect(rect.adjusted(-1.5, -1.5, 1.5, 1.5), radius + 1.5, radius + 1.5)
         glow_col = QColor(accent)
-        glow_col.setAlpha(48 if self._state == self.STATE_RECORDING else 22)
+        glow_col.setAlpha(48 if self._state == self.STATE_RECORDING else 24)
         painter.fillPath(glow_path, glow_col)
 
         # Pill background
@@ -435,7 +455,8 @@ class FloatingMicButton(QWidget):
         if self._state == self.STATE_RECORDING:
             # Pulsing halo behind mic button
             halo_r = circle_d / 2.0 + 2.5 + 3.0 * self._smooth_level
-            halo_col = QColor(239, 68, 68, 70)
+            halo_col = QColor(th.recording)
+            halo_col.setAlpha(72)
             painter.setBrush(halo_col)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(QPoint(int(cx), int(cy)), int(halo_r), int(halo_r))
@@ -445,7 +466,7 @@ class FloatingMicButton(QWidget):
         painter.drawEllipse(circle_rect)
 
         # Draw crisp vector icon inside circle
-        self._draw_circle_icon(painter, cx, cy)
+        self._draw_circle_icon(painter, cx, cy, icon_fg)
 
         # Right area: waveform or text
         content_left = rect.left() + 48.0
@@ -459,9 +480,11 @@ class FloatingMicButton(QWidget):
         elif self._state == self.STATE_LOADING:
             self._draw_loading_progress(painter, content_rect)
         elif self._state == self.STATE_DONE:
-            self._draw_label(painter, content_rect, self._status_text or t("float_done"), QColor(167, 243, 208))
+            done_col = QColor(6, 95, 70) if th.is_light else QColor(167, 243, 208)
+            self._draw_label(painter, content_rect, self._status_text or t("float_done"), done_col)
         elif self._state == self.STATE_ERROR:
-            self._draw_label(painter, content_rect, self._status_text or t("float_error"), QColor(254, 215, 170))
+            err_col = QColor(154, 52, 18) if th.is_light else QColor(254, 215, 170)
+            self._draw_label(painter, content_rect, self._status_text or t("float_error"), err_col)
         else:
             # Idle: two clean lines (localized title + subtle hotkey hint)
             title_rect = QRectF(content_rect.left(), content_rect.top() + 6, content_rect.width(), 17)
@@ -470,12 +493,12 @@ class FloatingMicButton(QWidget):
             f_title = QFont("Segoe UI", 9)
             f_title.setWeight(QFont.Weight.DemiBold)
             painter.setFont(f_title)
-            painter.setPen(QColor(241, 245, 249))
+            painter.setPen(QColor(th.text))
             painter.drawText(title_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, t("float_title"))
 
             f_sub = QFont("Segoe UI", 7)
             painter.setFont(f_sub)
-            painter.setPen(QColor(148, 163, 184))
+            painter.setPen(QColor(th.text_subtle))
             painter.drawText(
                 sub_rect,
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
@@ -485,13 +508,15 @@ class FloatingMicButton(QWidget):
             # Subtle hover close (hide) button on the right edge
             if self._show_close_button():
                 cr = self._close_button_rect()
-                bg_c = QColor(239, 68, 68, 190) if self._close_hovered else QColor(148, 163, 184, 55)
+                bg_c = QColor(239, 68, 68, 195) if self._close_hovered else QColor(th.text_subtle)
+                if not self._close_hovered:
+                    bg_c.setAlpha(60)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(bg_c)
                 painter.drawEllipse(cr)
 
                 x_pen = QPen(
-                    QColor(255, 255, 255) if self._close_hovered else QColor(203, 213, 225),
+                    QColor(255, 255, 255) if self._close_hovered else QColor(th.text),
                     1.6,
                     Qt.PenStyle.SolidLine,
                     Qt.PenCapStyle.RoundCap,
@@ -503,16 +528,16 @@ class FloatingMicButton(QWidget):
                 painter.drawLine(int(cx_btn - d), int(cy_btn - d), int(cx_btn + d), int(cy_btn + d))
                 painter.drawLine(int(cx_btn + d), int(cy_btn - d), int(cx_btn - d), int(cy_btn + d))
 
-    def _draw_circle_icon(self, painter: QPainter, cx: float, cy: float) -> None:
+    def _draw_circle_icon(self, painter: QPainter, cx: float, cy: float, fg_color: QColor) -> None:
         painter.save()
         if self._state == self.STATE_RECORDING:
-            # White rounded stop square
-            painter.setBrush(QColor(255, 255, 255))
+            # Contrasting rounded stop square
+            painter.setBrush(fg_color)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(QRectF(cx - 5.2, cy - 5.2, 10.4, 10.4), 2.5, 2.5)
         elif self._state == self.STATE_DONE:
             # Crisp checkmark
-            pen = QPen(QColor(255, 255, 255), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+            pen = QPen(fg_color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
             painter.setPen(pen)
             path = QPainterPath()
             path.moveTo(cx - 5.5, cy + 0.5)
@@ -521,9 +546,9 @@ class FloatingMicButton(QWidget):
             painter.drawPath(path)
         else:
             # Crisp microphone vector glyph
-            pen = QPen(QColor(255, 255, 255), 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            pen = QPen(fg_color, 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(255, 255, 255))
+            painter.setBrush(fg_color)
             painter.drawRoundedRect(QRectF(cx - 3.2, cy - 7.5, 6.4, 10.2), 3.2, 3.2)
 
             painter.setPen(pen)
@@ -541,13 +566,15 @@ class FloatingMicButton(QWidget):
         start_x = area.left() + 4.0
         max_h = 24.0
         mid_y = area.center().y()
+        th = self._theme
 
         painter.setPen(Qt.PenStyle.NoPen)
+        bar_col = QColor(th.recording if th.is_light else th.recording_light)
         for i, level in enumerate(self._bars):
             h = max(4.0, level * max_h)
             x = start_x + i * (bar_w + gap)
             bar_rect = QRectF(x, mid_y - h / 2.0, bar_w, h)
-            painter.setBrush(QColor(254, 202, 202))
+            painter.setBrush(bar_col)
             painter.drawRoundedRect(bar_rect, bar_w / 2.0, bar_w / 2.0)
 
         elapsed = max(0, int(time.monotonic() - self._rec_start_time))
@@ -557,27 +584,29 @@ class FloatingMicButton(QWidget):
         font = QFont("Segoe UI", 9)
         font.setWeight(QFont.Weight.DemiBold)
         painter.setFont(font)
-        painter.setPen(QColor(254, 226, 226))
+        painter.setPen(QColor(th.text if th.is_light else th.recording_light))
         timer_rect = QRectF(start_x + 5 * (bar_w + gap) + 6, area.top(), area.width() - 48, area.height())
         painter.drawText(timer_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, timer_text)
 
     def _draw_loading_progress(self, painter: QPainter, area: QRectF) -> None:
         text_rect = QRectF(area.left(), area.top() + 5.0, area.width(), 22.0)
         bar_rect = QRectF(area.left(), area.bottom() - 13.0, area.width() - 2.0, 4.5)
+        lbl_col = QColor(self._theme.text)
 
         if self._load_progress is not None:
             label = self._status_text or t("float_loading_pct", pct=self._load_progress)
-            self._draw_label(painter, text_rect, label, QColor(241, 245, 249))
+            self._draw_label(painter, text_rect, label, lbl_col)
         else:
             self._draw_spinner_text(painter, text_rect, self._status_text or t("float_loading"))
 
         # Track
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 255, 255, 36))
+        track_col = QColor(0, 0, 0, 32) if self._theme.is_light else QColor(255, 255, 255, 36)
+        painter.setBrush(track_col)
         painter.drawRoundedRect(bar_rect, 2.2, 2.2)
 
         # Fill
-        painter.setBrush(QColor(251, 191, 36))
+        painter.setBrush(QColor(245, 158, 11) if self._theme.is_light else QColor(251, 191, 36))
         if self._load_progress is not None:
             fill_w = max(4.0 if self._load_progress > 0 else 0.0, bar_rect.width() * (self._load_progress / 100.0))
             if fill_w > 0:
@@ -592,7 +621,7 @@ class FloatingMicButton(QWidget):
         dots = "." * (int(self._phase / 1.5) % 4)
         base = text.rstrip(".")
         shown = f"{base}{dots}"
-        self._draw_label(painter, area, shown, QColor(241, 245, 249))
+        self._draw_label(painter, area, shown, QColor(self._theme.text))
 
     def _draw_label(self, painter: QPainter, area: QRectF, text: str, color: QColor) -> None:
         font = QFont("Segoe UI", 9)
