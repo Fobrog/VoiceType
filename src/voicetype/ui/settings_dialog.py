@@ -32,7 +32,9 @@ from voicetype import APP_NAME, APP_VERSION
 from voicetype.core.audio import list_input_devices
 from voicetype.config import AppConfig
 from voicetype.i18n import (
+    get_language,
     priority_language_choices,
+    resolve_ui_language,
     speech_language_choices,
     t,
     ui_language_choices,
@@ -242,17 +244,49 @@ QProgressBar::chunk {{
 
 DARK_STYLE = build_dark_style(100)
 
-def _models_list():
+# (model_key, i18n_label_key, allowed_languages or None for universal models)
+MODEL_CATALOG: list[tuple[str, str, Optional[frozenset[str]]]] = [
+    ("large-v3-turbo-int8", "model_turbo_int8", None),
+    ("large-v3-turbo-ru", "model_turbo_ru", frozenset({"ru"})),
+    ("large-v3-turbo", "model_turbo", None),
+    ("large-v3", "model_large_v3", None),
+    ("distil-large-v3.5", "model_distil_en", frozenset({"en"})),
+    ("medium", "model_medium", None),
+    ("small", "model_small", None),
+    ("base", "model_base", None),
+    ("tiny", "model_tiny", None),
+]
+
+
+def _models_list(
+    ui_lang: Optional[str] = None,
+    *,
+    speech_lang: Optional[str] = None,
+    priority_lang: Optional[str] = None,
+    include_model: Optional[str] = None,
+    include_all: bool = False,
+) -> list[tuple[str, str]]:
+    """Return localized (model_key, label) choices filtered by UI/speech language."""
+    if include_all:
+        return [(key, t(lbl_key)) for key, lbl_key, _ in MODEL_CATALOG]
+
+    eff_ui = resolve_ui_language(ui_lang) if ui_lang is not None else get_language()
+    relevant_langs = {eff_ui}
+
+    sl = (speech_lang or "").strip().lower()
+    if sl == "ru_en":
+        relevant_langs.update({"ru", "en"})
+    elif sl == "auto":
+        pl = (priority_lang or "").strip().lower()
+        if pl and pl != "auto":
+            relevant_langs.add(pl)
+    elif sl and sl not in ("keyboard", "auto_all"):
+        relevant_langs.add(sl)
+
     return [
-        ("large-v3-turbo-int8", t("model_turbo_int8")),
-        ("large-v3-turbo-ru", t("model_turbo_ru")),
-        ("large-v3-turbo", t("model_turbo")),
-        ("large-v3", t("model_large_v3")),
-        ("distil-large-v3.5", t("model_distil_en")),
-        ("medium", t("model_medium")),
-        ("small", t("model_small")),
-        ("base", t("model_base")),
-        ("tiny", t("model_tiny")),
+        (key, t(lbl_key))
+        for key, lbl_key, allowed_langs in MODEL_CATALOG
+        if allowed_langs is None or (allowed_langs & relevant_langs) or key == include_model
     ]
 
 
@@ -483,6 +517,7 @@ class SettingsDialog(QDialog):
         for val, label in ui_language_choices():
             self._ui_lang_combo.addItem(label, val)
         self._select_combo_data(self._ui_lang_combo, config.ui_language or "auto")
+        self._ui_lang_combo.currentIndexChanged.connect(self._on_ui_language_changed)
         form1.addRow(t("lbl_ui_lang"), self._ui_lang_combo)
 
         root.addWidget(card1)
@@ -535,9 +570,6 @@ class SettingsDialog(QDialog):
         form3.setSpacing(9)
 
         self._model_combo = QComboBox()
-        for val, label in _models_list():
-            self._model_combo.addItem(label, val)
-        self._select_combo_data(self._model_combo, config.model_size)
         form3.addRow(t("lbl_model"), self._model_combo)
 
         self._device_combo = QComboBox()
@@ -547,18 +579,26 @@ class SettingsDialog(QDialog):
         form3.addRow(t("lbl_device"), self._device_combo)
 
         self._lang_combo = QComboBox()
-        for val, label in speech_language_choices():
-            self._lang_combo.addItem(label, val)
-        self._select_combo_data(self._lang_combo, config.language)
-        self._lang_combo.currentIndexChanged.connect(self._sync_priority_lang_enabled)
+        self._populate_speech_languages(
+            ui_lang=config.ui_language or "auto",
+            selected_code=config.language,
+            preserve_selected=True,
+        )
+        self._lang_combo.currentIndexChanged.connect(self._on_speech_language_changed)
         form3.addRow(t("lbl_speech_lang"), self._lang_combo)
 
         self._prio_lang_combo = QComboBox()
         for val, label in priority_language_choices():
             self._prio_lang_combo.addItem(label, val)
         self._select_combo_data(self._prio_lang_combo, config.priority_language or "auto")
+        self._prio_lang_combo.currentIndexChanged.connect(self._on_priority_language_changed)
         self._sync_priority_lang_enabled()
         form3.addRow(t("lbl_priority_lang"), self._prio_lang_combo)
+
+        self._populate_models(
+            selected_model=config.model_size,
+            preserve_selected=True,
+        )
 
         self._prompt_edit = QLineEdit(config.initial_prompt)
         self._prompt_edit.setPlaceholderText(t("placeholder_prompt"))
@@ -702,15 +742,80 @@ class SettingsDialog(QDialog):
         super().wheelEvent(event)
 
     @staticmethod
-    def _select_combo_data(combo: QComboBox, value: str) -> None:
+    def _select_combo_data(combo: QComboBox, value: str) -> bool:
         for i in range(combo.count()):
             if combo.itemData(i) == value:
                 combo.setCurrentIndex(i)
-                return
+                return True
+        return False
 
     def _sync_priority_lang_enabled(self) -> None:
         is_auto = (self._lang_combo.currentData() or "auto") == "auto"
         self._prio_lang_combo.setEnabled(is_auto)
+
+    def _populate_speech_languages(
+        self,
+        *,
+        ui_lang: Optional[str] = None,
+        selected_code: Optional[str] = None,
+        preserve_selected: bool = False,
+    ) -> None:
+        eff_ui_code = ui_lang if ui_lang is not None else (self._ui_lang_combo.currentData() or "auto")
+        target = selected_code if selected_code is not None else (self._lang_combo.currentData() or self._config.language)
+        include_code = target if preserve_selected else None
+
+        was_blocked = self._lang_combo.blockSignals(True)
+        try:
+            self._lang_combo.clear()
+            for val, label in speech_language_choices(ui_lang=eff_ui_code, include_code=include_code):
+                self._lang_combo.addItem(label, val)
+            if not self._select_combo_data(self._lang_combo, target):
+                self._select_combo_data(self._lang_combo, "keyboard")
+        finally:
+            self._lang_combo.blockSignals(was_blocked)
+
+    def _populate_models(
+        self,
+        *,
+        selected_model: Optional[str] = None,
+        preserve_selected: bool = False,
+    ) -> None:
+        ui_lang = self._ui_lang_combo.currentData() or "auto"
+        speech_lang = self._lang_combo.currentData() or ""
+        prio_lang = self._prio_lang_combo.currentData() or "auto"
+        target = selected_model if selected_model is not None else (self._model_combo.currentData() or self._config.model_size)
+        include_model = target if preserve_selected else None
+
+        was_blocked = self._model_combo.blockSignals(True)
+        try:
+            self._model_combo.clear()
+            for val, label in _models_list(
+                ui_lang=ui_lang,
+                speech_lang=speech_lang,
+                priority_lang=prio_lang,
+                include_model=include_model,
+            ):
+                self._model_combo.addItem(label, val)
+            if not self._select_combo_data(self._model_combo, target):
+                self._select_combo_data(self._model_combo, "large-v3-turbo-int8")
+        finally:
+            self._model_combo.blockSignals(was_blocked)
+
+    def _on_ui_language_changed(self) -> None:
+        if not hasattr(self, "_model_combo") or not hasattr(self, "_lang_combo"):
+            return
+        self._populate_speech_languages(preserve_selected=False)
+        self._sync_priority_lang_enabled()
+        self._populate_models(preserve_selected=False)
+
+    def _on_speech_language_changed(self) -> None:
+        self._sync_priority_lang_enabled()
+        if hasattr(self, "_model_combo"):
+            self._populate_models(preserve_selected=False)
+
+    def _on_priority_language_changed(self) -> None:
+        if hasattr(self, "_model_combo"):
+            self._populate_models(preserve_selected=False)
 
     def _populate_mics(self) -> None:
         self._mic_combo.clear()

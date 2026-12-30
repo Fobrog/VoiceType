@@ -5,7 +5,7 @@ from __future__ import annotations
 import ctypes
 import locale
 import sys
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 # Ordered list of selectable UI languages (native names so any user can recognize their own)
 UI_LANGUAGES: List[Tuple[str, str]] = [
@@ -1913,15 +1913,22 @@ def t(key: str, **kwargs) -> str:
     return text
 
 
-def speech_language_choices() -> List[Tuple[str, str]]:
-    """Build the localized speech recognition dropdown list."""
-    return [
+def speech_language_choices(
+    ui_lang: Optional[str] = None,
+    *,
+    include_code: Optional[str] = None,
+) -> List[Tuple[str, str]]:
+    """Build the localized speech recognition dropdown list, hiding RU+EN preset for unrelated UIs."""
+    eff_lang = resolve_ui_language(ui_lang) if ui_lang is not None else get_language()
+    items: List[Tuple[str, str]] = [
         ("keyboard", t("lang_keyboard")),
         ("auto", t("lang_auto")),
         ("auto_all", t("lang_auto_all")),
-        ("ru_en", t("lang_ru_en")),
-        *EXPLICIT_SPEECH_LANGUAGES,
     ]
+    if eff_lang in ("ru", "uk") or include_code == "ru_en":
+        items.append(("ru_en", t("lang_ru_en")))
+    items.extend(EXPLICIT_SPEECH_LANGUAGES)
+    return items
 
 
 def priority_language_choices() -> List[Tuple[str, str]]:

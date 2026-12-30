@@ -76,15 +76,15 @@
 
 ### 🧠 Whisper Models
 
-You can switch between **9 built-in models** anytime in **Settings → Speech Recognition (Whisper)**:
+You can switch between **9 built-in models** anytime in **Settings → Speech Recognition (Whisper)** *(language-specific models are automatically filtered by your interface or selected speech language)*:
 
 | Model | Download Size | Speed | Best For |
 | :--- | :---: | :---: | :--- |
 | **`large-v3-turbo-int8`** *(rec. GPU)* | ~770 MB *(547 MB Vulkan)* | ⚡⚡⚡⚡ Fastest GPU | 2× faster download & half VRAM, top accuracy across 99 languages |
-| **`large-v3-turbo-ru`** | ~770 MB | ⚡⚡⚡⚡ Fast GPU | Fine-tuned specifically for Russian speech & punctuation |
+| **`large-v3-turbo-ru`** *(Russian UI/speech)* | ~770 MB | ⚡⚡⚡⚡ Fast GPU | Fine-tuned specifically for Russian speech & punctuation |
 | **`large-v3-turbo`** *(FP16)* | ~1.5 GB | ⚡⚡⚡ Fast GPU | Full-precision turbo model |
 | **`large-v3`** | ~2.9 GB *(1.0 GB Vulkan)* | ⚡⚡ Heavy GPU | Maximum accuracy on tough accents & noisy audio |
-| **`distil-large-v3.5`** | ~1.4 GB | ⚡⚡⚡⚡ Ultra-fast EN | Specialized ultra-fast English transcription |
+| **`distil-large-v3.5`** *(English UI/speech)* | ~1.4 GB | ⚡⚡⚡⚡ Ultra-fast EN | Specialized ultra-fast English transcription |
 | **`medium`** | ~1.4 GB *(514 MB Vulkan)* | ⚡⚡ Medium | High accuracy alternative |
 | **`small`** *(rec. CPU)* | ~460 MB *(181 MB Vulkan)* | ⚡⚡⚡ Fast CPU | Laptops and PCs without dedicated GPU |
 | **`base`** | ~140 MB *(57 MB Vulkan)* | ⚡⚡⚡⚡ Instant | Lightweight everyday typing |
@@ -174,15 +174,15 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 ### 🧠 Модели Whisper
 
-В **Настройках → Распознавание речи (Whisper)** доступно **9 моделей** на выбор:
+В **Настройках → Распознавание речи (Whisper)** доступно **9 моделей** на выбор *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
 
 | Модель | Размер | Скорость | Кому подходит |
 | :--- | :---: | :---: | :--- |
 | **`large-v3-turbo-int8`** *(реком. GPU)* | ~770 МБ *(547 МБ Vulkan)* | ⚡⚡⚡⚡ Быстро | В 2× быстрее скачивается и меньше VRAM, топ-точность на 99 языках |
-| **`large-v3-turbo-ru`** | ~770 МБ | ⚡⚡⚡⚡ Быстро | Дообучена специально под русский язык и пунктуацию |
+| **`large-v3-turbo-ru`** *(для RU)* | ~770 МБ | ⚡⚡⚡⚡ Быстро | Дообучена специально под русский язык и пунктуацию |
 | **`large-v3-turbo`** *(FP16)* | ~1.5 ГБ | ⚡⚡⚡ Быстро | Полная точность FP16 |
 | **`large-v3`** | ~2.9 ГБ *(1.0 ГБ Vulkan)* | ⚡⚡ Мощный GPU | Максимальная точность для сложного аудио и акцентов |
-| **`distil-large-v3.5`** | ~1.4 ГБ | ⚡⚡⚡⚡ Супер-EN | Сверхбыстрая модель специально для английского |
+| **`distil-large-v3.5`** *(для EN)* | ~1.4 ГБ | ⚡⚡⚡⚡ Супер-EN | Сверхбыстрая модель специально для английского |
 | **`medium`** | ~1.4 ГБ *(514 МБ Vulkan)* | ⚡⚡ Средне | Альтернатива высокой точности |
 | **`small`** *(реком. CPU)* | ~460 МБ *(181 МБ Vulkan)* | ⚡⚡⚡ Быстро на CPU | Ноутбуки и ПК без отдельной видеокарты |
 | **`base`** | ~140 МБ *(57 МБ Vulkan)* | ⚡⚡⚡⚡ Мгновенно | Лёгкая повседневная модель |

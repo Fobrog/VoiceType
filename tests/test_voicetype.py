@@ -781,7 +781,7 @@ class TestUpdaterAndUninstall(unittest.TestCase):
 
         gpu = detect_gpus()
         self.assertIn(gpu.recommended_device, ("cuda", "vulkan", "cpu"))
-        models = _models_list()
+        models = _models_list(include_all=True)
         self.assertGreaterEqual(len(models), 9)
         for key, _label in models:
             repo, _sub = _resolve_model_repo(key)
@@ -789,6 +789,63 @@ class TestUpdaterAndUninstall(unittest.TestCase):
             self.assertIn(key, GGML_MODEL_MAP, f"Missing Vulkan GGML mapping for '{key}'")
         wav = _audio_to_wav_bytes(np.zeros((1600,), dtype=np.float32))
         self.assertTrue(wav.startswith(b"RIFF"))
+
+    def test_models_and_speech_presets_filtered_by_ui_language(self) -> None:
+        from voicetype.ui.settings_dialog import _models_list
+
+        ru_keys = [k for k, _ in _models_list(ui_lang="ru", speech_lang="keyboard")]
+        en_keys = [k for k, _ in _models_list(ui_lang="en", speech_lang="keyboard")]
+        de_keys = [k for k, _ in _models_list(ui_lang="de", speech_lang="keyboard")]
+
+        # Russian UI sees Russian fine-tune, hides English-only distil
+        self.assertIn("large-v3-turbo-ru", ru_keys)
+        self.assertNotIn("distil-large-v3.5", ru_keys)
+
+        # English UI sees English distil, hides Russian-only fine-tune
+        self.assertNotIn("large-v3-turbo-ru", en_keys)
+        self.assertIn("distil-large-v3.5", en_keys)
+
+        # German UI sees only universal multilingual models
+        self.assertNotIn("large-v3-turbo-ru", de_keys)
+        self.assertNotIn("distil-large-v3.5", de_keys)
+        self.assertIn("large-v3-turbo-int8", de_keys)
+
+        # Explicit speech language unlocks that language's specialized model
+        en_ui_ru_speech = [k for k, _ in _models_list(ui_lang="en", speech_lang="ru")]
+        self.assertIn("large-v3-turbo-ru", en_ui_ru_speech)
+        self.assertIn("distil-large-v3.5", en_ui_ru_speech)
+
+        # RU+EN speech preset only shown for Russian/Ukrainian UI (unless already selected)
+        self.assertIn("ru_en", [c for c, _ in speech_language_choices(ui_lang="ru")])
+        self.assertNotIn("ru_en", [c for c, _ in speech_language_choices(ui_lang="en")])
+        self.assertIn("ru_en", [c for c, _ in speech_language_choices(ui_lang="en", include_code="ru_en")])
+
+        # Live switching UI language inside SettingsDialog dynamically updates model & speech combos
+        dlg = SettingsDialog(AppConfig(ui_language="en", model_size="large-v3-turbo-int8", language="keyboard"), "GPU")
+        combo_keys = lambda cb: [cb.itemData(i) for i in range(cb.count())]
+        self.assertNotIn("large-v3-turbo-ru", combo_keys(dlg._model_combo))
+        self.assertIn("distil-large-v3.5", combo_keys(dlg._model_combo))
+        self.assertNotIn("ru_en", combo_keys(dlg._lang_combo))
+
+        dlg._select_combo_data(dlg._ui_lang_combo, "ru")
+        self.assertIn("large-v3-turbo-ru", combo_keys(dlg._model_combo))
+        self.assertNotIn("distil-large-v3.5", combo_keys(dlg._model_combo))
+        self.assertIn("ru_en", combo_keys(dlg._lang_combo))
+
+        # Selecting Russian model then switching UI back to English cleanly falls back to universal model
+        dlg._select_combo_data(dlg._model_combo, "large-v3-turbo-ru")
+        self.assertEqual(dlg._model_combo.currentData(), "large-v3-turbo-ru")
+        dlg._select_combo_data(dlg._ui_lang_combo, "en")
+        self.assertNotIn("large-v3-turbo-ru", combo_keys(dlg._model_combo))
+        self.assertEqual(dlg._model_combo.currentData(), "large-v3-turbo-int8")
+
+        # Switching explicit speech language to Russian unlocks large-v3-turbo-ru even in English UI
+        dlg._select_combo_data(dlg._lang_combo, "ru")
+        self.assertIn("large-v3-turbo-ru", combo_keys(dlg._model_combo))
+
+        dlg.close()
+        dlg.deleteLater()
+        _QT_APP.processEvents()
 
 
 class TestI18n(unittest.TestCase):
