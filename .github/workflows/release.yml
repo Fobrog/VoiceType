@@ -94,6 +94,24 @@ jobs:
           python packaging\make_icon.py
           pyinstaller --noconfirm --clean packaging\pyinstaller.spec
 
+      - name: Sign VoiceType.exe (if code-signing certificate is configured)
+        if: ${{ secrets.CODESIGN_PFX_BASE64 != '' }}
+        shell: pwsh
+        env:
+          CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
+          CODESIGN_PFX_PASSWORD: ${{ secrets.CODESIGN_PFX_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CODESIGN_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found" }
+          try {
+            & $signtool sign /f $pfxPath /p $env:CODESIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "VoiceType" /du "https://github.com/${{ github.repository }}" "dist\VoiceType\VoiceType.exe"
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for VoiceType.exe ($LASTEXITCODE)" }
+          } finally {
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Compile VoiceType_Setup.exe with Inno Setup
         shell: pwsh
         run: |
@@ -105,6 +123,31 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
           }
+
+      - name: Sign VoiceType_Setup.exe (if code-signing certificate is configured)
+        if: ${{ secrets.CODESIGN_PFX_BASE64 != '' }}
+        shell: pwsh
+        env:
+          CODESIGN_PFX_BASE64: ${{ secrets.CODESIGN_PFX_BASE64 }}
+          CODESIGN_PFX_PASSWORD: ${{ secrets.CODESIGN_PFX_PASSWORD }}
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CODESIGN_PFX_BASE64))
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found" }
+          try {
+            & $signtool sign /f $pfxPath /p $env:CODESIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /d "VoiceType Setup" /du "https://github.com/${{ github.repository }}" "setup\VoiceType_Setup.exe"
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for VoiceType_Setup.exe ($LASTEXITCODE)" }
+          } finally {
+            Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash "setup\VoiceType_Setup.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$PWD\setup\SHA256SUMS.txt", "$hash  VoiceType_Setup.exe`n", (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content "setup\SHA256SUMS.txt"
 
       - name: Build release notes
         shell: pwsh
@@ -152,6 +195,8 @@ jobs:
           draft: false
           prerelease: false
           make_latest: "true"
-          files: setup\VoiceType_Setup.exe
+          files: |
+            setup\VoiceType_Setup.exe
+            setup\SHA256SUMS.txt
           body_path: release_notes.md
           generate_release_notes: false

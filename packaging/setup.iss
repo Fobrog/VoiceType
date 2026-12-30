@@ -9,6 +9,7 @@
 #define MyAppName "VoiceType"
 #define MyAppVersion "1.5.2"
 #define MyAppPublisher "VoiceType"
+#define MyAppURL "https://github.com/Fobrog/VoiceType"
 #define MyAppExeName "VoiceType.exe"
 
 [Setup]
@@ -16,6 +17,14 @@ AppId={{8D6E4A1C-4B2F-4E91-9A7B-2C9F5B3D1E80}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+AppPublisherURL={#MyAppURL}
+AppSupportURL={#MyAppURL}/issues
+AppUpdatesURL={#MyAppURL}/releases
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} — Offline Voice Typing Setup
+VersionInfoProductName={#MyAppName}
+VersionInfoProductVersion={#MyAppVersion}
 DefaultDirName={localappdata}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes

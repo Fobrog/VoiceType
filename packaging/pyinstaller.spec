@@ -1,12 +1,67 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for VoiceType (compact CPU-ready bundle; CUDA DLLs downloaded on demand)."""
 
+import re
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo,
+    StringFileInfo,
+    StringStruct,
+    StringTable,
+    VSVersionInfo,
+    VarFileInfo,
+    VarStruct,
+)
 
 ROOT = Path(SPECPATH).resolve().parent
 SRC = ROOT / "src"
 ICON = str(Path(SPECPATH).resolve() / "icon.ico")
+
+
+def _read_app_version() -> tuple[str, tuple[int, int, int, int]]:
+    init_text = (SRC / "voicetype" / "__init__.py").read_text(encoding="utf-8")
+    m = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', init_text)
+    ver_str = m.group(1).strip() if m else "1.0.0"
+    nums = [int(n) for n in re.findall(r"\d+", ver_str)][:4]
+    while len(nums) < 4:
+        nums.append(0)
+    return ver_str, (nums[0], nums[1], nums[2], nums[3])
+
+
+_VER_STR, _VER_TUPLE = _read_app_version()
+_VERSION_INFO = VSVersionInfo(
+    ffi=FixedFileInfo(
+        filevers=_VER_TUPLE,
+        prodvers=_VER_TUPLE,
+        mask=0x3F,
+        flags=0x0,
+        OS=0x40004,
+        fileType=0x1,
+        subtype=0x0,
+        date=(0, 0),
+    ),
+    kids=[
+        StringFileInfo(
+            [
+                StringTable(
+                    "040904B0",
+                    [
+                        StringStruct("CompanyName", "VoiceType"),
+                        StringStruct("FileDescription", "VoiceType — Offline Voice Typing for Windows"),
+                        StringStruct("FileVersion", ".".join(str(x) for x in _VER_TUPLE)),
+                        StringStruct("InternalName", "VoiceType"),
+                        StringStruct("LegalCopyright", "VoiceType Open Source Project"),
+                        StringStruct("OriginalFilename", "VoiceType.exe"),
+                        StringStruct("ProductName", "VoiceType"),
+                        StringStruct("ProductVersion", _VER_STR),
+                    ],
+                )
+            ]
+        ),
+        VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+    ],
+)
 
 datas = []
 binaries = []
@@ -141,6 +196,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon=ICON,
+    version=_VERSION_INFO,
 )
 
 coll = COLLECT(
