@@ -206,13 +206,13 @@ class VoiceController(QObject):
         )
 
     def _own_hwnds(self) -> tuple[int, ...]:
+        # Only non-input floating overlays are excluded so user can dictate into Settings/History fields too
         hwnds = [int(self._floating.winId())]
-        for w in (self._progress_win, self._settings_dialog, self._history_dialog):
-            if w is not None:
-                try:
-                    hwnds.append(int(w.winId()))
-                except Exception:
-                    pass
+        if self._progress_win is not None:
+            try:
+                hwnds.append(int(self._progress_win.winId()))
+            except Exception:
+                pass
         return tuple(hwnds)
 
     def _effective_floating_mode(self) -> str:
@@ -570,7 +570,7 @@ class VoiceController(QObject):
         )
 
         def do_paste() -> None:
-            inject_text(
+            ok = inject_text(
                 final_text,
                 auto_enter=use_enter,
                 trailing_space=cfg.trailing_space,
@@ -579,6 +579,8 @@ class VoiceController(QObject):
                 target_hwnd=target,
                 own_hwnds=own,
             )
+            if not ok:
+                log.warning("inject_text returned False (clipboard busy or empty)")
 
         threading.Thread(target=do_paste, daemon=True).start()
         self._play_cue("done")
@@ -601,6 +603,8 @@ class VoiceController(QObject):
         self._tray.update_history(self._history_store.recent_texts(12))
         if self._history_dialog is not None and self._history_dialog.isVisible():
             self._history_dialog.refresh()
+        if self._settings_dialog is not None and self._settings_dialog.isVisible():
+            self._settings_dialog._refresh_embedded_history()
         if not self._fg_timer.isActive():
             self._fg_timer.start()
 
@@ -815,9 +819,6 @@ class VoiceController(QObject):
             self._settings_dialog.activateWindow()
             return
 
-        if self._recorder.is_recording:
-            self.cancel_recording()
-        self._hotkeys.set_paused(True)
         dlg = SettingsDialog(
             self._config,
             self._transcriber.backend_label,
@@ -827,6 +828,7 @@ class VoiceController(QObject):
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
         dlg.theme_preview_changed.connect(self._apply_theme_to_ui)
+        dlg.hotkey_capture_changed.connect(self._hotkeys.set_paused)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
         dlg.open_history_requested.connect(self.open_history)

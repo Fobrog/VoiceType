@@ -717,6 +717,7 @@ class SettingsDialog(FramelessDialog):
 
     config_saved = Signal(object)
     theme_preview_changed = Signal(object)
+    hotkey_capture_changed = Signal(bool)
     uninstall_requested = Signal(bool, bool)
     check_updates_requested = Signal()
     open_history_requested = Signal()
@@ -744,7 +745,7 @@ class SettingsDialog(FramelessDialog):
     ) -> None:
         super().__init__(parent, drag_height=54)
         self.setWindowTitle(t("settings_title", app=APP_NAME))
-        self.setModal(True)
+        self.setModal(False)
         self.setMinimumSize(680, 480)
 
         self._config = copy.deepcopy(config)
@@ -931,10 +932,14 @@ class SettingsDialog(FramelessDialog):
         btn_row.addWidget(hint_footer, 1)
 
         cancel_btn = QPushButton(t("btn_cancel"))
+        cancel_btn.setAutoDefault(False)
+        cancel_btn.setDefault(False)
         cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.clicked.connect(self.reject)
         save_btn = QPushButton(t("btn_save"))
         save_btn.setObjectName("PrimaryBtn")
+        save_btn.setAutoDefault(False)
+        save_btn.setDefault(False)
         save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.clicked.connect(self._on_save)
         grip = QSizeGrip(self)
@@ -2355,6 +2360,7 @@ class SettingsDialog(FramelessDialog):
                 return
 
         self._capturing_target = target
+        self.hotkey_capture_changed.emit(True)
         self._capture_pressed.clear()
         self._capture_best.clear()
         active_btn = self._hotkey_btn if target == "main" else self._paste_last_btn
@@ -2411,6 +2417,7 @@ class SettingsDialog(FramelessDialog):
         self._update_status_banner()
 
     def _stop_hotkey_capture(self) -> None:
+        was_capturing = self._capturing_target is not None
         self._capturing_target = None
         for btn in (self._hotkey_btn, self._paste_last_btn):
             if btn.objectName() == "CaptureActive":
@@ -2422,6 +2429,8 @@ class SettingsDialog(FramelessDialog):
             except Exception:
                 pass
             self._capture_listener = None
+        if was_capturing:
+            self.hotkey_capture_changed.emit(False)
 
     # --- Mic Live Test ---
 

@@ -34,8 +34,20 @@ class UpdateInfo:
 
 
 def parse_version(ver: str) -> Tuple[int, ...]:
-    nums = re.findall(r"\d+", ver or "")
+    core = (ver or "").strip().lstrip("vV").split("-", 1)[0]
+    nums = re.findall(r"\d+", core)
     return tuple(int(n) for n in nums) if nums else (0,)
+
+
+def _version_suffix_rank(ver: str) -> Tuple[int, str]:
+    """Rank optional suffixes: prereleases (-alpha/-beta/-rc) < bare (0) < post-fixes (-fixed/-hotfix)."""
+    raw = (ver or "").strip().lstrip("vV")
+    if "-" not in raw:
+        return (0, "")
+    suffix = raw.split("-", 1)[1].strip().lower()
+    if any(suffix.startswith(p) for p in ("alpha", "beta", "rc", "pre", "dev")):
+        return (-1, suffix)
+    return (1, suffix)
 
 
 def is_newer_version(latest: str, current: str) -> bool:
@@ -44,7 +56,9 @@ def is_newer_version(latest: str, current: str) -> bool:
     max_len = max(len(a), len(b))
     a_pad = a + (0,) * (max_len - len(a))
     b_pad = b + (0,) * (max_len - len(b))
-    return a_pad > b_pad
+    if a_pad != b_pad:
+        return a_pad > b_pad
+    return _version_suffix_rank(latest) > _version_suffix_rank(current)
 
 
 def _run_git(project_dir: Path, args: list[str], timeout: int = 15) -> subprocess.CompletedProcess:

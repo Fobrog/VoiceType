@@ -101,16 +101,31 @@ def cuda_available() -> bool:
         return False
 
 
-def _clean_text(text: str, audio_rms: float) -> str:
+def _clean_text(text: str, audio_rms: float, *, vad_confirmed: bool = False) -> str:
     cleaned = " ".join(text.strip().split())
     if not cleaned:
         return ""
     for rx in _HALLUCINATION_REGEXES:
         if rx.match(cleaned):
             return ""
-    if audio_rms < 0.004 and len(cleaned) <= 24:
+    if vad_confirmed:
+        # Silero VAD already verified real speech; only block dead-mic digital zero artifacts
+        if audio_rms < 0.0003 and len(cleaned) <= 12:
+            return ""
+    elif audio_rms < 0.004 and len(cleaned) <= 24:
         return ""
     return cleaned
+
+
+def _normalize_quiet_speech(audio: np.ndarray) -> np.ndarray:
+    """Gently boost low-gain / soft-spoken speech without amplifying pure digital silence."""
+    if audio.size == 0:
+        return audio
+    peak = float(np.max(np.abs(audio)))
+    if 0.0008 <= peak < 0.18:
+        gain = min(10.0, 0.25 / peak)
+        return np.clip(audio * gain, -1.0, 1.0).astype(np.float32, copy=False)
+    return audio
 
 
 def choose_fallback_language(
@@ -636,7 +651,8 @@ class WhisperTranscriber:
             return TranscriptionResult(text="", language="", elapsed_sec=0.0, audio_sec=audio_sec)
 
         rms = float(np.sqrt(np.mean(audio * audio)))
-        if rms < 0.0015:
+        if rms < 0.0002:
+            log.info("Skipped dead-silence audio (audio=%.2fs, rms=%.5f)", audio_sec, rms)
             return TranscriptionResult(text="", language="", elapsed_sec=0.0, audio_sec=audio_sec)
 
         t0 = time.perf_counter()
@@ -644,12 +660,16 @@ class WhisperTranscriber:
         # Run Silero VAD once up-front on CPU (~12ms); skip GPU encoder completely on silence/noise
         speech_audio = extract_speech_audio(audio)
         if speech_audio.size == 0:
+            log.info("VAD found no speech (audio=%.2fs, rms=%.5f)", audio_sec, rms)
             return TranscriptionResult(
                 text="",
                 language="",
                 elapsed_sec=time.perf_counter() - t0,
                 audio_sec=audio_sec,
             )
+
+        speech_rms = float(np.sqrt(np.mean(speech_audio * speech_audio)))
+        speech_for_model = _normalize_quiet_speech(speech_audio)
 
         # If a parallel wake-up reload is running, wait for it cleanly
         if self._loading:
@@ -675,9 +695,17 @@ class WhisperTranscriber:
 
             # ONNX ASR path (GigaAM v3 / Parakeet TDT v3)
             if onnx_eng is not None and onnx_eng.is_loaded:
-                raw_text, default_lang = onnx_eng.transcribe(speech_audio)
+                raw_text, default_lang = onnx_eng.transcribe(speech_for_model)
                 elapsed = time.perf_counter() - t0
-                cleaned = _clean_text(raw_text, rms)
+                cleaned = _clean_text(raw_text, speech_rms, vad_confirmed=True)
+                if not cleaned:
+                    log.info(
+                        "ONNX transcription empty (audio=%.2fs, speech=%.2fs, sp_rms=%.5f, raw_chars=%d)",
+                        audio_sec,
+                        speech_audio.shape[0] / 16000.0,
+                        speech_rms,
+                        len(raw_text),
+                    )
                 return TranscriptionResult(
                     text=cleaned,
                     language=default_lang or (lang_mode if lang_arg is not None else ""),
@@ -688,7 +716,7 @@ class WhisperTranscriber:
             # Vulkan whisper.cpp GPU backend path
             if vulkan is not None and vulkan.is_running:
                 data = vulkan.infer(
-                    speech_audio,
+                    speech_for_model,
                     language=lang_arg,
                     initial_prompt=prompt_arg or "",
                 )
@@ -716,14 +744,23 @@ class WhisperTranscriber:
                             override,
                         )
                         data = vulkan.infer(
-                            speech_audio,
+                            speech_for_model,
                             language=override,
                             initial_prompt=prompt_arg or "",
                         )
                         detected_name = override
 
                 elapsed = time.perf_counter() - t0
-                cleaned = _clean_text(str(data.get("text") or ""), rms)
+                raw_vk = str(data.get("text") or "")
+                cleaned = _clean_text(raw_vk, speech_rms, vad_confirmed=True)
+                if not cleaned:
+                    log.info(
+                        "Vulkan transcription empty (audio=%.2fs, speech=%.2fs, sp_rms=%.5f, raw_chars=%d)",
+                        audio_sec,
+                        speech_audio.shape[0] / 16000.0,
+                        speech_rms,
+                        len(raw_vk),
+                    )
                 return TranscriptionResult(
                     text=cleaned,
                     language=detected_name or (lang_mode if lang_arg is not None else ""),
@@ -733,7 +770,7 @@ class WhisperTranscriber:
 
             def _call(lang_code: Optional[str]):
                 return model.transcribe(
-                    speech_audio,
+                    speech_for_model,
                     language=lang_code,
                     beam_size=beam,
                     vad_filter=False,
@@ -773,17 +810,36 @@ class WhisperTranscriber:
                     )
                     segments, info = _call(override)
 
+            seg_list = list(segments)
             parts = []
-            for seg in segments:
+            for seg in seg_list:
                 if getattr(seg, "no_speech_prob", 0.0) > 0.85:
                     continue
                 txt = seg.text.strip()
                 if txt:
                     parts.append(txt)
 
+            # Fallback: Silero VAD already confirmed speech; if Whisper over-flagged no_speech_prob on quiet audio
+            if not parts and seg_list:
+                for seg in seg_list:
+                    if getattr(seg, "no_speech_prob", 0.0) <= 0.96 and getattr(seg, "avg_logprob", 0.0) > -1.0:
+                        txt = seg.text.strip()
+                        if txt:
+                            parts.append(txt)
+
             elapsed = time.perf_counter() - t0
             raw_text = " ".join(parts)
-            cleaned = _clean_text(raw_text, rms)
+            cleaned = _clean_text(raw_text, speech_rms, vad_confirmed=True)
+            if not cleaned:
+                log.info(
+                    "Whisper transcription empty (audio=%.2fs, speech=%.2fs, rms=%.5f, sp_rms=%.5f, segs=%d, raw_chars=%d)",
+                    audio_sec,
+                    speech_audio.shape[0] / 16000.0,
+                    rms,
+                    speech_rms,
+                    len(seg_list),
+                    len(raw_text),
+                )
             detected_lang = getattr(info, "language", "") or (
                 lang_mode if lang_arg is not None else ""
             )

@@ -204,7 +204,9 @@ class TestSpeech(unittest.TestCase):
         self.assertEqual(_clean_text("Gracias por ver.", 0.05), "")
         self.assertEqual(_clean_text("ご視聴ありがとうございました。", 0.05), "")
         self.assertEqual(_clean_text("感谢观看", 0.05), "")
-        self.assertEqual(_clean_text("Привет", 0.002), "")  # near-silence short phrase
+        self.assertEqual(_clean_text("Привет", 0.002), "")  # near-silence short phrase (no VAD)
+        # VAD-confirmed quiet speech must NEVER be dropped even when audio RMS is low (< 0.004)
+        self.assertEqual(_clean_text("Привет", 0.002, vad_confirmed=True), "Привет")
         self.assertEqual(_clean_text("  Привет,   как дела?  ", 0.05), "Привет, как дела?")
 
     def test_choose_fallback_language(self) -> None:
@@ -679,10 +681,14 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         self.assertFalse(is_newer_version("v1.1.0", "1.1.0"))
         self.assertTrue(is_newer_version("1.1.1", "1.1"))
         self.assertFalse(is_newer_version("1.0.9", "1.1.0"))
+        self.assertTrue(is_newer_version("2.1.0-fixed", "2.1.0"))
+        self.assertFalse(is_newer_version("2.1.0-fixed", "2.1.0-fixed"))
+        self.assertTrue(is_newer_version("2.1.1", "2.1.0-fixed"))
+        self.assertTrue(is_newer_version("2.1.0", "2.1.0-rc1"))
 
     def test_github_repo_configured_and_git_updater_detection(self) -> None:
         self.assertEqual(GITHUB_REPO, "Fobrog/VoiceType")
-        self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
+        self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+(?:-[0-9A-Za-z._-]+)?$")
         # Frozen exe must never use git pull updater
         self.assertFalse(can_use_git_updater(APP_DIR, is_frozen=True))
         with tempfile.TemporaryDirectory() as td:
@@ -714,14 +720,19 @@ class TestUpdaterAndUninstall(unittest.TestCase):
             p_init = td_path / "__init__.py"
             p_iss = td_path / "setup.iss"
             p_init.write_text('APP_NAME = "VoiceType"\nAPP_VERSION = "1.2.0"\n', encoding="utf-8")
-            p_iss.write_text('#define MyAppVersion "1.2.0"\n[Setup]\n', encoding="utf-8-sig", newline="\r\n")
+            p_iss.write_text(
+                '#define MyAppVersion "1.2.0"\n#define MyAppNumericVersion "1.2.0.0"\n[Setup]\n',
+                encoding="utf-8-sig",
+                newline="\r\n",
+            )
 
-            mod.bump_files("1.3.4", p_init, p_iss)
+            mod.bump_files("2.1.0-fixed", p_init, p_iss)
 
-            self.assertIn('APP_VERSION = "1.3.4"', p_init.read_text(encoding="utf-8"))
+            self.assertIn('APP_VERSION = "2.1.0-fixed"', p_init.read_text(encoding="utf-8"))
             raw_iss = p_iss.read_bytes()
             self.assertTrue(raw_iss.startswith(b"\xef\xbb\xbf"))
-            self.assertIn(b'#define MyAppVersion "1.3.4"\r\n', raw_iss)
+            self.assertIn(b'#define MyAppVersion "2.1.0-fixed"\r\n', raw_iss)
+            self.assertIn(b'#define MyAppNumericVersion "2.1.0.0"\r\n', raw_iss)
 
     def test_check_git_update_detects_disk_restart_when_repo_already_synced(self) -> None:
         import subprocess
@@ -1059,7 +1070,13 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         sdlg = SettingsDialog(AppConfig(ui_language="ru"), "gigaam-v3-e2e-rnnt • ONNX", history_count=2)
         self.assertEqual(sdlg._pages.count(), 6)
         self.assertEqual(sdlg._nav.count(), 6)
+        self.assertFalse(sdlg.isModal())  # Must stay non-modal so user can dictate while Settings is open!
         self.assertTrue(bool(sdlg.windowFlags() & Qt.WindowType.FramelessWindowHint))
+        cap_events: list[bool] = []
+        sdlg.hotkey_capture_changed.connect(cap_events.append)
+        sdlg._capturing_target = "main"
+        sdlg._stop_hotkey_capture()
+        self.assertEqual(cap_events, [False])
         # Search filters settings and switches to matching tab cleanly
         sdlg._search_edit.setText("thock")
         self.assertEqual(sdlg._nav.currentRow(), 2)

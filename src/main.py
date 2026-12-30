@@ -6,6 +6,7 @@ import ctypes
 import logging
 from logging.handlers import RotatingFileHandler
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -52,6 +53,16 @@ def _setup_logging() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         handlers=handlers,
     )
+    err_log = logging.getLogger("voicetype.uncaught")
+
+    def _sys_hook(exc_type, exc_value, exc_tb):
+        err_log.error("Uncaught exception", exc_info=(exc_type, exc_value, exc_tb))
+
+    def _thread_hook(args):
+        err_log.error("Uncaught thread exception", exc_info=(args.exc_type, args.exc_value, args.exc_traceback))
+
+    sys.excepthook = _sys_hook
+    threading.excepthook = _thread_hook
 
 
 def _acquire_single_instance_mutex(wait_seconds: float = 0.0):

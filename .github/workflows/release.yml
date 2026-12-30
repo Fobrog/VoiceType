@@ -82,8 +82,13 @@ jobs:
           $init = $init -replace 'GITHUB_REPO\s*=\s*"[^"]*"', "GITHUB_REPO = `"$repo`""
           [System.IO.File]::WriteAllText("$PWD\src\voicetype\__init__.py", $init, (New-Object System.Text.UTF8Encoding($false)))
 
+          $nums = [regex]::Matches($ver, '\d+') | ForEach-Object { $_.Value }
+          while ($nums.Count -lt 4) { $nums += "0" }
+          $numVer = ($nums[0..3] -join ".")
+
           $iss = Get-Content "packaging\setup.iss" -Raw -Encoding UTF8
           $iss = $iss -replace '#define MyAppVersion "[^"]*"', "#define MyAppVersion `"$ver`""
+          $iss = $iss -replace '#define MyAppNumericVersion "[^"]*"', "#define MyAppNumericVersion `"$numVer`""
           $iss = $iss -replace "`r?`n", "`r`n"
           [System.IO.File]::WriteAllText("$PWD\installer_check.txt", "ok", (New-Object System.Text.UTF8Encoding($false)))
           Remove-Item "$PWD\installer_check.txt" -ErrorAction SilentlyContinue
