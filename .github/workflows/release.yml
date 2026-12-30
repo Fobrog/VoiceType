@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve version and clean any draft release
         id: meta
@@ -104,6 +106,44 @@ jobs:
             throw "Inno Setup compilation failed with exit code $LASTEXITCODE"
           }
 
+      - name: Build release notes
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $repo = "${{ github.repository }}"
+          $prevTag = ""
+          try {
+            $prevTag = (git describe --tags --abbrev=0 "${tag}^" --match "v*" 2>$null | Out-String).Trim()
+          } catch {}
+
+          $body = ""
+          try {
+            $objType = (git cat-file -t $tag 2>$null | Out-String).Trim()
+            if ($objType -eq "tag") {
+              $body = (git tag -l --format="%(contents)" $tag 2>$null | Out-String).Trim()
+            }
+          } catch {}
+
+          if (-not $body) {
+            if ($prevTag) {
+              $commits = (git log "${prevTag}..HEAD" --pretty=format:"- %s" 2>$null | Out-String).Trim()
+            } else {
+              $commits = (git log -n 10 --pretty=format:"- %s" 2>$null | Out-String).Trim()
+            }
+            if ($commits) {
+              $body = "## What's Changed`n`n$commits"
+            } else {
+              $body = "VoiceType $tag"
+            }
+          }
+
+          if ($prevTag -and ($body -notmatch [regex]::Escape("/compare/"))) {
+            $body = "$body`n`n**Full Changelog**: https://github.com/$repo/compare/$prevTag...$tag"
+          }
+
+          [System.IO.File]::WriteAllText("$PWD\release_notes.md", "$body`n", (New-Object System.Text.UTF8Encoding($false)))
+          Get-Content "$PWD\release_notes.md"
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -113,4 +153,5 @@ jobs:
           prerelease: false
           make_latest: "true"
           files: setup\VoiceType_Setup.exe
-          generate_release_notes: true
+          body_path: release_notes.md
+          generate_release_notes: false
