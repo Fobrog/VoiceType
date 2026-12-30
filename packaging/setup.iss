@@ -7,7 +7,7 @@
 ;  - Silent auto-update relaunch & full clean uninstaller
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "1.6.0"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "VoiceType"
 #define MyAppURL "https://github.com/Fobrog/VoiceType"
 #define MyAppExeName "VoiceType.exe"
@@ -253,6 +253,8 @@ Type: files; Name: "{app}\voicetype.log"
 Type: files; Name: "{app}\voicetype.log.1"
 Type: files; Name: "{app}\config.json"
 Type: files; Name: "{app}\config.tmp"
+Type: files; Name: "{app}\history.json"
+Type: files; Name: "{app}\history.tmp"
 
 [Code]
 var
@@ -426,9 +428,12 @@ begin
   JsonText :=
     '{' + #13#10 +
     '  "hotkey": "ctrl_r",' + #13#10 +
-    '  "trigger_mode": "hold",' + #13#10 +
+    '  "trigger_mode": "hybrid",' + #13#10 +
+    '  "paste_last_hotkey": "ctrl+alt+v",' + #13#10 +
     '  "show_floating_button": true,' + #13#10 +
     '  "floating_mode": "always",' + #13#10 +
+    '  "hud_animation": "dot_scope",' + #13#10 +
+    '  "hud_position": "bottom",' + #13#10 +
     '  "model_size": "' + ModelVal + '",' + #13#10 +
     '  "device": "' + DeviceVal + '",' + #13#10 +
     '  "compute_type": "auto",' + #13#10 +

@@ -75,12 +75,13 @@ hiddenimports = [
     "pywintypes",
 ]
 
-for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "sounddevice", "tokenizers", "hf_xet"):
+for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "onnx_asr", "sounddevice", "tokenizers", "hf_xet"):
     datas += collect_data_files(pkg)
     binaries += collect_dynamic_libs(pkg)
 
 hiddenimports += collect_submodules("faster_whisper")
 hiddenimports += collect_submodules("ctranslate2")
+hiddenimports += collect_submodules("onnx_asr")
 
 
 def _is_nvidia_cuda_dll(entry):

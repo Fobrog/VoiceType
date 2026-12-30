@@ -488,7 +488,7 @@ class TestUI(unittest.TestCase):
     def test_settings_font_scaling_and_resize(self) -> None:
         self.assertEqual(clamp_font_scale(50), MIN_FONT_SCALE)
         self.assertEqual(clamp_font_scale(250), MAX_FONT_SCALE)
-        self.assertIn("11.4pt", build_dark_style(120))
+        self.assertIn("11.3pt", build_dark_style(120))
 
         dlg = SettingsDialog(AppConfig(ui_font_scale=100, settings_width=640, settings_height=700), "GPU")
         self.assertEqual(dlg._font_scale, 100)
@@ -866,18 +866,175 @@ class TestUpdaterAndUninstall(unittest.TestCase):
                 self.assertEqual(dl_dest.read_bytes(), zip_bytes)
 
     def test_all_catalog_models_have_ct2_and_vulkan_mappings_and_gpu_detects(self) -> None:
+        from voicetype.core.onnx_asr_engine import ONNX_ASR_MODELS, is_onnx_asr_model
         from voicetype.ui.settings_dialog import _models_list
 
         gpu = detect_gpus()
         self.assertIn(gpu.recommended_device, ("cuda", "vulkan", "cpu"))
         models = _models_list(include_all=True)
-        self.assertGreaterEqual(len(models), 9)
+        self.assertGreaterEqual(len(models), 11)
         for key, _label in models:
-            repo, _sub = _resolve_model_repo(key)
-            self.assertIsNotNone(repo, f"Missing CTranslate2 repo mapping for '{key}'")
-            self.assertIn(key, GGML_MODEL_MAP, f"Missing Vulkan GGML mapping for '{key}'")
+            if is_onnx_asr_model(key):
+                self.assertIn(key, ONNX_ASR_MODELS)
+            else:
+                repo, _sub = _resolve_model_repo(key)
+                self.assertIsNotNone(repo, f"Missing CTranslate2 repo mapping for '{key}'")
+                self.assertIn(key, GGML_MODEL_MAP, f"Missing Vulkan GGML mapping for '{key}'")
         wav = _audio_to_wav_bytes(np.zeros((1600,), dtype=np.float32))
         self.assertTrue(wav.startswith(b"RIFF"))
+
+    def test_v2_sounds_preroll_hybrid_hotkey_text_rules_history_and_hud(self) -> None:
+        import time as _time
+        from voicetype.core.audio import SOUND_THEMES, AudioRecorder, synthesize_cue_wav
+        from voicetype.core.history import DictationHistoryStore
+        from voicetype.core.text_processing import process_dictated_text, should_auto_enter
+        from voicetype.ui.history_dialog import HistoryDialog
+
+        # 1. All 8 built-in sound packs + custom WAV + volume=0 mute
+        for theme_name in SOUND_THEMES:
+            if theme_name == "custom":
+                continue
+            wav_start = synthesize_cue_wav("start", theme=theme_name, volume=70)
+            wav_stop = synthesize_cue_wav("stop", theme=theme_name, volume=70)
+            self.assertIsNotNone(wav_start)
+            self.assertIsNotNone(wav_stop)
+            assert wav_start is not None and wav_stop is not None
+            self.assertTrue(wav_start.startswith(b"RIFF"), f"Bad WAV for {theme_name}")
+            self.assertTrue(wav_stop.startswith(b"RIFF"))
+        self.assertIsNone(synthesize_cue_wav("start", theme="thock", volume=0))
+
+        with tempfile.TemporaryDirectory() as td:
+            custom_wav = Path(td) / "my_click.wav"
+            custom_wav.write_bytes(synthesize_cue_wav("start", theme="click", volume=80) or b"")
+            scaled = synthesize_cue_wav("start", theme="custom", volume=50, custom_start=str(custom_wav))
+            self.assertIsNotNone(scaled)
+            assert scaled is not None
+            self.assertTrue(scaled.startswith(b"RIFF"))
+
+            # 2. Pre-roll ring buffer preserves samples captured before start()
+            rec = AudioRecorder(keep_mic_warm=True, preroll_ms=450, tail_ms=0)
+            rec._active_rate = 16000
+            pre_chunk = np.full((1600, 1), 0.25, dtype=np.float32)
+            rec._callback(pre_chunk, 1600, None, None)
+            self.assertEqual(rec._ring_samples, 1600)
+            with patch.object(rec, "_open_stream_locked", return_value=None):
+                rec.start()
+            live_chunk = np.full((1600, 1), 0.5, dtype=np.float32)
+            rec._callback(live_chunk, 1600, None, None)
+            captured = rec.stop(capture_tail=False)
+            self.assertEqual(captured.shape[0], 3200)
+            self.assertAlmostEqual(float(captured[0]), 0.25, places=3)
+            self.assertAlmostEqual(float(captured[-1]), 0.5, places=3)
+
+            # 3. Hybrid hotkey: double-tap locks hands-free, next tap stops, Esc cancels, Ctrl+Alt+V pastes last
+            evts: list[str] = []
+            locks: list[bool] = []
+            mgr = GlobalHotkeyManager(
+                hotkey="ctrl_r",
+                mode="hybrid",
+                on_press_start=lambda: evts.append("start"),
+                on_release_stop=lambda: evts.append("stop"),
+                on_toggle=lambda: evts.append("toggle"),
+                on_cancel=lambda: evts.append("cancel"),
+                on_lock_changed=lambda lk: locks.append(lk),
+                paste_last_hotkey="ctrl+alt+v",
+                on_paste_last=lambda: evts.append("paste_last"),
+                verify_win32_state=False,
+            )
+            # Tap 1 (brief) + Tap 2 -> Lock!
+            mgr._handle_press(keyboard.Key.ctrl_r)
+            mgr._handle_release(keyboard.Key.ctrl_r)
+            mgr._handle_press(keyboard.Key.ctrl_r)
+            mgr._handle_release(keyboard.Key.ctrl_r)
+            self.assertTrue(mgr.is_locked)
+            self.assertEqual(locks, [True])
+            # Single press while locked -> unlock & stop!
+            mgr._handle_press(keyboard.Key.ctrl_r)
+            mgr._handle_release(keyboard.Key.ctrl_r)
+            self.assertFalse(mgr.is_locked)
+            self.assertEqual(evts, ["start", "stop"])
+            self.assertEqual(locks, [True, False])
+            # Esc cancels active recording
+            mgr._handle_press(keyboard.Key.ctrl_r)
+            mgr._handle_press(keyboard.Key.esc)
+            mgr._handle_release(keyboard.Key.esc)
+            mgr._handle_release(keyboard.Key.ctrl_r)
+            self.assertEqual(evts, ["start", "stop", "start", "cancel"])
+            # Ctrl+Alt+V triggers paste_last
+            mgr._handle_press(keyboard.Key.ctrl_l)
+            mgr._handle_press(keyboard.Key.alt_l)
+            mgr._handle_press(keyboard.KeyCode(char="v", vk=0x56))
+            mgr._handle_release(keyboard.KeyCode(char="v", vk=0x56))
+            mgr._handle_release(keyboard.Key.alt_l)
+            mgr._handle_release(keyboard.Key.ctrl_l)
+            self.assertEqual(evts[-1], "paste_last")
+
+            # 4. Text post-processing: fillers, global + per-app replacements, per-app Auto-Enter
+            rules = [
+                {"find": "вайс тайп", "replace": "VoiceType", "app": ""},
+                {"find": "отправь", "replace": "Send", "app": "Code.exe"},
+            ]
+            processed_tg = process_dictated_text(
+                "Эээ, привет вайс тайп, ммм отправь сообщение",
+                active_app="Telegram.exe",
+                clean_fillers=True,
+                replacements=rules,
+            )
+            self.assertEqual(processed_tg, "Привет VoiceType, отправь сообщение")
+            processed_code = process_dictated_text(
+                "uh отправь вайс тайп",
+                active_app="Code.exe",
+                clean_fillers=True,
+                replacements=rules,
+            )
+            self.assertEqual(processed_code, "Send VoiceType")
+            self.assertTrue(should_auto_enter(False, "Telegram.exe", "Telegram, Discord"))
+            self.assertFalse(should_auto_enter(False, "Code.exe", "Telegram, Discord"))
+
+            # 5. Persistent 7-day history + searchable HistoryDialog
+            hpath = Path(td) / "history.json"
+            store = DictationHistoryStore(hpath, retention_days=7)
+            e1 = store.add("Привет из Телеграма", language="ru", app_name="Telegram.exe")
+            e2 = store.add("Hello from VS Code", language="en", app_name="Code.exe")
+            self.assertIsNotNone(e1)
+            self.assertIsNotNone(e2)
+            self.assertEqual(len(store.search("телеграм")), 1)
+            self.assertEqual(len(store.search("Code.exe")), 1)
+            # Old entry pruned automatically
+            store._entries[-1].timestamp = _time.time() - (10 * 86400)
+            self.assertEqual(len(store.entries()), 1)
+
+            hdlg = HistoryDialog(store, scale_pct=100)
+            hdlg._search_edit.setText("VS Code")
+            self.assertEqual(hdlg._list.count(), 1)
+            hdlg.close()
+            hdlg.deleteLater()
+
+        # 6. Animated HUD styles + position modes + sidebar SettingsDialog pages
+        hud = FloatingMicButton("Right Ctrl", animation_style="dot_scope", position_mode="top")
+        hud.set_state(FloatingMicButton.STATE_RECORDING)
+        hud.set_locked(True)
+        for style in ("dot_scope", "wave", "bars"):
+            hud.set_animation_style(style)
+            hud.set_audio_level(0.6)
+            hud._tick_animation()
+        for pos in ("top", "bottom", "cursor", "custom"):
+            hud.set_position_mode(pos)
+        hud.close()
+        hud.deleteLater()
+
+        sdlg = SettingsDialog(AppConfig(ui_language="ru"), "gigaam-v3-e2e-rnnt • ONNX", history_count=2)
+        self.assertEqual(sdlg._pages.count(), 6)
+        self.assertEqual(sdlg._nav.count(), 6)
+        # GigaAM v3 appears for Russian UI, hidden for English UI
+        combo_vals = lambda cb: [cb.itemData(i) for i in range(cb.count())]
+        self.assertIn("gigaam-v3-e2e-rnnt", combo_vals(sdlg._model_combo))
+        sdlg._select_combo_data(sdlg._ui_lang_combo, "en")
+        self.assertNotIn("gigaam-v3-e2e-rnnt", combo_vals(sdlg._model_combo))
+        self.assertIn("parakeet-tdt-0.6b-v3", combo_vals(sdlg._model_combo))
+        sdlg.close()
+        sdlg.deleteLater()
+        _QT_APP.processEvents()
 
     def test_models_and_speech_presets_filtered_by_ui_language(self) -> None:
         from voicetype.ui.settings_dialog import _models_list

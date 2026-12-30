@@ -159,6 +159,43 @@ def get_window_class_name(hwnd: int) -> str:
         return ""
 
 
+def get_window_process_name(hwnd: int) -> str:
+    """Return executable basename (e.g. 'Telegram.exe', 'Code.exe') for a Win32 HWND."""
+    if sys.platform != "win32" or not hwnd or not user32.IsWindow(hwnd):
+        return ""
+    try:
+        kernel32 = ctypes.windll.kernel32
+        pid = wintypes.DWORD(0)
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetWindowThreadProcessId(int(hwnd), ctypes.byref(pid))
+        if not pid.value:
+            return ""
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+        if not hproc:
+            return ""
+        try:
+            buf = ctypes.create_unicode_buffer(512)
+            size = wintypes.DWORD(len(buf))
+            kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE,
+                wintypes.DWORD,
+                wintypes.LPWSTR,
+                ctypes.POINTER(wintypes.DWORD),
+            ]
+            kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+            if kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                return Path(buf.value).name
+        finally:
+            kernel32.CloseHandle(hproc)
+    except Exception:
+        pass
+    return ""
+
+
 def is_valid_target_hwnd(hwnd: int, own_hwnds: tuple[int, ...] = ()) -> bool:
     if not hwnd or hwnd in own_hwnds or not user32.IsWindow(hwnd):
         return False

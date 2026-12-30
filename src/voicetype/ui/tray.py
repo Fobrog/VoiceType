@@ -68,7 +68,9 @@ class VoiceTray(QSystemTrayIcon):
         on_unload_vram: Callable[[], None],
         on_check_updates: Callable[[], None],
         on_replay_history: Callable[[str], None],
-        on_quit: Callable[[], None],
+        on_open_history: Optional[Callable[[], None]] = None,
+        on_paste_last: Optional[Callable[[], None]] = None,
+        on_quit: Callable[[], None] = lambda: None,
         theme: Optional[ThemePalette] = None,
         parent=None,
     ) -> None:
@@ -81,7 +83,10 @@ class VoiceTray(QSystemTrayIcon):
         self._on_unload_vram = on_unload_vram
         self._on_check_updates = on_check_updates
         self._on_replay_history = on_replay_history
+        self._on_open_history = on_open_history
+        self._on_paste_last = on_paste_last
         self._on_quit = on_quit
+        self._paste_last_hk_label: str = "Ctrl+Alt+V"
 
         self._theme: ThemePalette = theme or resolve_theme()
         self._icons = self._build_state_icons(self._theme)
@@ -135,6 +140,20 @@ class VoiceTray(QSystemTrayIcon):
         self._history_menu.setStyleSheet(self._menu.styleSheet())
         self._menu.addMenu(self._history_menu)
         self.update_history([])
+
+        self._paste_last_action = QAction(t("tray_paste_last", hk=self._paste_last_hk_label), self._menu)
+        if self._on_paste_last is not None:
+            self._paste_last_action.triggered.connect(self._on_paste_last)
+        else:
+            self._paste_last_action.setVisible(False)
+        self._menu.addAction(self._paste_last_action)
+
+        self._open_history_action = QAction(t("tray_open_history"), self._menu)
+        if self._on_open_history is not None:
+            self._open_history_action.triggered.connect(self._on_open_history)
+        else:
+            self._open_history_action.setVisible(False)
+        self._menu.addAction(self._open_history_action)
 
         self._menu.addSeparator()
 
@@ -229,6 +248,8 @@ class VoiceTray(QSystemTrayIcon):
         self._vis_actions["hidden"].setText(t("tray_vis_hidden"))
         self._auto_enter_action.setText(t("tray_auto_enter"))
         self._history_menu.setTitle(t("tray_history_menu"))
+        self._paste_last_action.setText(t("tray_paste_last", hk=self._paste_last_hk_label))
+        self._open_history_action.setText(t("tray_open_history"))
         self.update_history(self._last_history)
         self.set_unload_enabled(self._last_unload_enabled)
         self._update_action.setText(t("tray_check_updates"))
@@ -243,6 +264,14 @@ class VoiceTray(QSystemTrayIcon):
             self._on_toggle_floating()
         elif reason == QSystemTrayIcon.ActivationReason.MiddleClick:
             self._on_open_settings()
+
+    def set_paste_last_label(self, hk_label: str) -> None:
+        self._paste_last_hk_label = hk_label or ""
+        if self._paste_last_hk_label and self._on_paste_last is not None:
+            self._paste_last_action.setText(t("tray_paste_last", hk=self._paste_last_hk_label))
+            self._paste_last_action.setVisible(True)
+        else:
+            self._paste_last_action.setVisible(False)
 
     def set_state(self, state: str, tooltip: str, status_line: str) -> None:
         self._last_state = state

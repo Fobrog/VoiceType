@@ -1,14 +1,17 @@
-"""Audio recording, device listing, and soft UI sound cues."""
+"""Audio recording with pre-roll ring buffer, tail capture, and customizable pleasant sound cues."""
 
 from __future__ import annotations
 
+import collections
 import io
 import math
 import struct
 import threading
+import time
 import wave
 from dataclasses import dataclass
-from typing import Callable, List, Optional
+from pathlib import Path
+from typing import Callable, Deque, Dict, List, Optional, Tuple
 
 import numpy as np
 import sounddevice as sd
@@ -19,7 +22,20 @@ except ImportError:
     winsound = None  # type: ignore
 
 TARGET_SAMPLE_RATE = 16000
+_SOUND_SR = 24000
 _last_sound_buffer: Optional[bytes] = None
+
+SOUND_THEMES: Tuple[str, ...] = (
+    "thock",
+    "soft",
+    "click",
+    "wood",
+    "chime",
+    "analog",
+    "pop",
+    "classic",
+    "custom",
+)
 
 
 @dataclass
@@ -69,7 +85,6 @@ def list_input_devices() -> List[AudioDeviceInfo]:
             )
         )
 
-    # Fallback if default host API yielded nothing
     if not result:
         for idx, dev in enumerate(devices):
             if dev["max_input_channels"] <= 0:
@@ -101,11 +116,26 @@ def resolve_device_index(saved_index: Optional[int], saved_name: str) -> Optiona
         for dev in devices:
             if dev.index == saved_index:
                 return dev.index
-    return None  # System default
+    return None
+
+
+# --- Studio-quality procedural sound synthesizer ---
+
+
+def _pcm_to_wav(samples: np.ndarray, sr: int = _SOUND_SR) -> bytes:
+    clipped = np.clip(samples, -1.0, 1.0)
+    int16_arr = (clipped * 32767.0).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(int16_arr.tobytes())
+    return buf.getvalue()
 
 
 def _synthesize_tone_wav(notes: list[tuple[float, float]], volume: float = 0.22) -> bytes:
-    """Create a gentle, click-free PCM WAV in memory."""
+    """Create a gentle, click-free PCM WAV in memory (legacy helper kept for compatibility)."""
     sr = 22050
     samples: list[int] = []
     for freq, dur in notes:
@@ -129,20 +159,258 @@ def _synthesize_tone_wav(notes: list[tuple[float, float]], volume: float = 0.22)
     return buf.getvalue()
 
 
-_SOUNDS = {
-    "start": _synthesize_tone_wav([(520.0, 0.055), (740.0, 0.075)], volume=0.18),
-    "stop": _synthesize_tone_wav([(660.0, 0.055), (480.0, 0.075)], volume=0.16),
-    "done": _synthesize_tone_wav([(587.0, 0.045), (880.0, 0.065)], volume=0.14),
-    "error": _synthesize_tone_wav([(320.0, 0.09), (240.0, 0.12)], volume=0.20),
-}
+def _exp_note(
+    f_start: float,
+    f_end: float,
+    dur: float,
+    *,
+    decay: float = 18.0,
+    attack: float = 0.004,
+    harmonics: Tuple[Tuple[float, float], ...] = ((1.0, 1.0),),
+    noise_amt: float = 0.0,
+    seed: int = 42,
+) -> np.ndarray:
+    n = max(1, int(_SOUND_SR * dur))
+    t = np.linspace(0.0, dur, n, endpoint=False, dtype=np.float64)
+    # Smooth exponential pitch glide
+    freqs = f_start * ((f_end / max(1.0, f_start)) ** (t / max(1e-6, dur)))
+    phase = 2.0 * np.pi * np.cumsum(freqs) / _SOUND_SR
+    sig = np.zeros(n, dtype=np.float64)
+    for mult, amp in harmonics:
+        sig += amp * np.sin(phase * mult)
+    if noise_amt > 0.0:
+        rng = np.random.default_rng(seed)
+        raw_n = rng.standard_normal(n)
+        # Simple 5-tap lowpass so tactile click feels warm, never harsh static
+        kernel = np.array([0.1, 0.2, 0.4, 0.2, 0.1])
+        filt_n = np.convolve(raw_n, kernel, mode="same")
+        sig += filt_n * noise_amt * np.exp(-t * max(decay * 2.5, 90.0))
+    att_n = max(1, int(_SOUND_SR * attack))
+    env = np.exp(-t * decay)
+    env[:att_n] *= np.linspace(0.0, 1.0, att_n)
+    # Tiny tail fade-out for zero DC click
+    tail_n = min(n, max(1, int(_SOUND_SR * 0.005)))
+    env[-tail_n:] *= np.linspace(1.0, 0.0, tail_n)
+    out = sig * env
+    peak = float(np.max(np.abs(out))) if out.size else 1.0
+    if peak > 1e-6:
+        out = out / peak
+    return out
 
 
-def play_cue(kind: str, enabled: bool = True) -> None:
-    """Play a soft non-blocking sound cue."""
+def _concat_with_gap(parts: List[np.ndarray], gap_sec: float = 0.014) -> np.ndarray:
+    gap = np.zeros(max(1, int(_SOUND_SR * gap_sec)), dtype=np.float64)
+    seq: List[np.ndarray] = []
+    for idx, p in enumerate(parts):
+        if idx > 0 and gap_sec > 0:
+            seq.append(gap)
+        seq.append(p)
+    return np.concatenate(seq) if seq else np.zeros(1, dtype=np.float64)
+
+
+def _build_cue_waveform(theme: str, kind: str) -> np.ndarray:
+    """Synthesize a crisp, pleasant unit-amplitude waveform for (theme, kind)."""
+    th = (theme or "thock").strip().lower()
+    if kind == "error":
+        return _concat_with_gap(
+            [
+                _exp_note(330.0, 290.0, 0.085, decay=18.0, harmonics=((1.0, 1.0), (2.0, 0.2))),
+                _exp_note(250.0, 210.0, 0.115, decay=16.0, harmonics=((1.0, 1.0), (2.0, 0.2))),
+            ],
+            gap_sec=0.018,
+        )
+    if kind == "done":
+        if th in ("click", "thock", "wood"):
+            return _exp_note(880.0, 960.0, 0.055, decay=36.0, harmonics=((1.0, 1.0), (2.0, 0.22)))
+        return _concat_with_gap(
+            [
+                _exp_note(659.0, 659.0, 0.045, decay=28.0, harmonics=((1.0, 1.0), (2.0, 0.25))),
+                _exp_note(988.0, 988.0, 0.085, decay=22.0, harmonics=((1.0, 1.0), (2.0, 0.22))),
+            ],
+            gap_sec=0.010,
+        )
+
+    is_start = kind == "start"
+
+    if th == "thock":
+        # Deep, cushioned mechanical keyboard key thock (start = crisp press, stop = softer upstroke)
+        if is_start:
+            return _exp_note(
+                235.0, 118.0, 0.055, decay=55.0, attack=0.0015,
+                harmonics=((1.0, 1.0), (2.3, 0.42), (4.1, 0.18)), noise_amt=0.45, seed=11,
+            )
+        return _exp_note(
+            185.0, 98.0, 0.050, decay=62.0, attack=0.0018,
+            harmonics=((1.0, 1.0), (2.1, 0.30)), noise_amt=0.30, seed=19,
+        )
+
+    if th == "click":
+        # Apple Taptic / minimalist crisp micro-click
+        if is_start:
+            return _exp_note(
+                1350.0, 620.0, 0.028, decay=115.0, attack=0.001,
+                harmonics=((1.0, 1.0), (1.9, 0.35)), noise_amt=0.35, seed=7,
+            )
+        return _exp_note(
+            980.0, 440.0, 0.026, decay=120.0, attack=0.001,
+            harmonics=((1.0, 1.0), (1.8, 0.25)), noise_amt=0.25, seed=13,
+        )
+
+    if th == "wood":
+        # Warm marimba / woodblock knock
+        if is_start:
+            return _concat_with_gap(
+                [
+                    _exp_note(490.0, 460.0, 0.052, decay=42.0, attack=0.002, harmonics=((1.0, 1.0), (2.76, 0.32))),
+                    _exp_note(735.0, 710.0, 0.068, decay=36.0, attack=0.002, harmonics=((1.0, 1.0), (2.76, 0.28))),
+                ],
+                gap_sec=0.008,
+            )
+        return _exp_note(540.0, 470.0, 0.065, decay=40.0, attack=0.002, harmonics=((1.0, 1.0), (2.76, 0.28)))
+
+    if th == "chime":
+        # Airy glass/bell harmonic chime
+        if is_start:
+            return _concat_with_gap(
+                [
+                    _exp_note(880.0, 880.0, 0.075, decay=20.0, harmonics=((1.0, 1.0), (2.0, 0.35), (3.0, 0.14))),
+                    _exp_note(1318.5, 1318.5, 0.125, decay=16.0, harmonics=((1.0, 1.0), (2.0, 0.30), (3.0, 0.10))),
+                ],
+                gap_sec=0.006,
+            )
+        return _concat_with_gap(
+            [
+                _exp_note(1174.7, 1174.7, 0.065, decay=22.0, harmonics=((1.0, 1.0), (2.0, 0.28))),
+                _exp_note(880.0, 880.0, 0.115, decay=18.0, harmonics=((1.0, 1.0), (2.0, 0.22))),
+            ],
+            gap_sec=0.006,
+        )
+
+    if th == "analog":
+        # Warm lo-fi synth pluck
+        if is_start:
+            a = _exp_note(440.0, 444.0, 0.10, decay=20.0, harmonics=((1.0, 1.0), (2.0, 0.35), (3.0, 0.15)))
+            b = _exp_note(659.25, 663.0, 0.10, decay=20.0, harmonics=((1.0, 0.8), (2.0, 0.25)))
+            return (a + b) * 0.55
+        a = _exp_note(523.25, 518.0, 0.095, decay=22.0, harmonics=((1.0, 1.0), (2.0, 0.30)))
+        b = _exp_note(392.0, 388.0, 0.095, decay=22.0, harmonics=((1.0, 0.85), (2.0, 0.22)))
+        return (a + b) * 0.55
+
+    if th == "pop":
+        # Playful gentle bubble pop
+        if is_start:
+            return _exp_note(310.0, 760.0, 0.058, decay=38.0, attack=0.003, harmonics=((1.0, 1.0), (2.0, 0.15)))
+        return _exp_note(620.0, 270.0, 0.058, decay=42.0, attack=0.003, harmonics=((1.0, 1.0), (2.0, 0.12)))
+
+    if th == "classic":
+        # Clean studio dual-tone
+        if is_start:
+            return _concat_with_gap(
+                [
+                    _exp_note(520.0, 520.0, 0.055, decay=14.0),
+                    _exp_note(740.0, 740.0, 0.075, decay=14.0),
+                ],
+                gap_sec=0.005,
+            )
+        return _concat_with_gap(
+            [
+                _exp_note(660.0, 660.0, 0.055, decay=15.0),
+                _exp_note(480.0, 480.0, 0.075, decay=15.0),
+            ],
+            gap_sec=0.005,
+        )
+
+    # Default "soft": warm rounded droplet
+    if is_start:
+        return _exp_note(420.0, 590.0, 0.075, decay=26.0, attack=0.006, harmonics=((1.0, 1.0), (2.0, 0.18)))
+    return _exp_note(520.0, 360.0, 0.075, decay=28.0, attack=0.006, harmonics=((1.0, 1.0), (2.0, 0.14)))
+
+
+_WAVE_CACHE: Dict[Tuple[str, str], np.ndarray] = {}
+
+
+def _load_custom_wav_scaled(path_str: str, gain: float) -> Optional[bytes]:
+    """Read a user-selected PCM .wav file and scale its volume cleanly in memory."""
+    p = Path(path_str)
+    if not path_str or not p.is_file():
+        return None
+    try:
+        with wave.open(str(p), "rb") as wf:
+            n_ch = wf.getnchannels()
+            sw = wf.getsampwidth()
+            sr = wf.getframerate()
+            raw = wf.readframes(wf.getnframes())
+        if sw == 2:
+            arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+        elif sw == 1:
+            arr = (np.frombuffer(raw, dtype=np.uint8).astype(np.float32) - 128.0) / 128.0
+        else:
+            return p.read_bytes()
+        scaled = np.clip(arr * gain, -1.0, 1.0)
+        out_i16 = (scaled * 32767.0).astype("<i2")
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(n_ch)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(out_i16.tobytes())
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+def synthesize_cue_wav(
+    kind: str,
+    *,
+    theme: str = "thock",
+    volume: int = 65,
+    custom_start: str = "",
+    custom_stop: str = "",
+) -> Optional[bytes]:
+    """Build volume-scaled WAV bytes for the requested cue and sound theme."""
+    vol = max(0, min(100, int(volume)))
+    if vol <= 0:
+        return None
+    # Perceptual volume curve (max peak ~0.48 so 100% is crisp without harsh clipping)
+    gain = ((vol / 100.0) ** 1.35) * 0.48
+
+    th = (theme or "thock").strip().lower()
+    if th == "custom":
+        custom_path = custom_start if kind == "start" else (custom_stop if kind == "stop" else "")
+        if custom_path:
+            custom_bytes = _load_custom_wav_scaled(custom_path, gain=(vol / 100.0) ** 1.25)
+            if custom_bytes:
+                return custom_bytes
+        th = "soft"  # clean fallback if custom path is empty/missing
+
+    cache_key = (th, kind)
+    base_wave = _WAVE_CACHE.get(cache_key)
+    if base_wave is None:
+        base_wave = _build_cue_waveform(th, kind)
+        _WAVE_CACHE[cache_key] = base_wave
+    return _pcm_to_wav(base_wave * gain)
+
+
+def play_cue(
+    kind: str,
+    enabled: bool = True,
+    *,
+    theme: str = "thock",
+    volume: int = 65,
+    custom_start: str = "",
+    custom_stop: str = "",
+) -> None:
+    """Play a pleasant non-blocking sound cue at the configured theme & volume."""
     global _last_sound_buffer
-    if not enabled or winsound is None:
+    if not enabled or winsound is None or int(volume) <= 0:
         return
-    data = _SOUNDS.get(kind)
+    data = synthesize_cue_wav(
+        kind,
+        theme=theme,
+        volume=volume,
+        custom_start=custom_start,
+        custom_stop=custom_stop,
+    )
     if not data:
         return
     try:
@@ -150,6 +418,26 @@ def play_cue(kind: str, enabled: bool = True) -> None:
         winsound.PlaySound(data, winsound.SND_MEMORY | winsound.SND_ASYNC)
     except Exception:
         pass
+
+
+def preview_sound_theme(
+    theme: str,
+    volume: int = 65,
+    *,
+    custom_start: str = "",
+    custom_stop: str = "",
+) -> None:
+    """Audition a sound pack (start cue followed briefly by stop cue) in a daemon thread."""
+    if winsound is None or int(volume) <= 0:
+        return
+    vol = max(1, min(100, int(volume)))
+
+    def _run() -> None:
+        play_cue("start", True, theme=theme, volume=vol, custom_start=custom_start, custom_stop=custom_stop)
+        time.sleep(0.28)
+        play_cue("stop", True, theme=theme, volume=vol, custom_start=custom_start, custom_stop=custom_stop)
+
+    threading.Thread(target=_run, daemon=True).start()
 
 
 def _resample_to_16k(audio: np.ndarray, src_rate: int) -> np.ndarray:
@@ -163,17 +451,27 @@ def _resample_to_16k(audio: np.ndarray, src_rate: int) -> np.ndarray:
 
 
 class AudioRecorder:
-    """Records microphone audio to 16kHz mono float32 numpy array with live level callback."""
+    """Records 16kHz mono float32 audio with optional pre-roll ring buffer and release tail."""
 
     def __init__(
         self,
         device: Optional[int] = None,
         on_level: Optional[Callable[[float], None]] = None,
+        *,
+        keep_mic_warm: bool = False,
+        preroll_ms: int = 450,
+        tail_ms: int = 200,
     ) -> None:
         self._device = device
         self._on_level = on_level
+        self._keep_mic_warm = bool(keep_mic_warm)
+        self._preroll_ms = max(0, min(1000, int(preroll_ms)))
+        self._tail_ms = max(0, min(500, int(tail_ms)))
+
         self._stream: Optional[sd.InputStream] = None
         self._chunks: List[np.ndarray] = []
+        self._ring: Deque[np.ndarray] = collections.deque()
+        self._ring_samples: int = 0
         self._lock = threading.Lock()
         self._active_rate = TARGET_SAMPLE_RATE
         self._recording = False
@@ -182,91 +480,172 @@ class AudioRecorder:
     def is_recording(self) -> bool:
         return self._recording
 
+    def configure(
+        self,
+        *,
+        device: Optional[int] = None,
+        keep_mic_warm: Optional[bool] = None,
+        preroll_ms: Optional[int] = None,
+        tail_ms: Optional[int] = None,
+        update_device: bool = False,
+    ) -> None:
+        device_changed = False
+        with self._lock:
+            if update_device and device != self._device:
+                self._device = device
+                device_changed = True
+            if keep_mic_warm is not None:
+                self._keep_mic_warm = bool(keep_mic_warm)
+            if preroll_ms is not None:
+                self._preroll_ms = max(0, min(1000, int(preroll_ms)))
+            if tail_ms is not None:
+                self._tail_ms = max(0, min(500, int(tail_ms)))
+            want_warm = self._keep_mic_warm and self._preroll_ms > 0
+
+        if device_changed or not want_warm:
+            if not self._recording:
+                self._close_stream()
+        if want_warm and not self._recording:
+            self.warm_up()
+
     def set_device(self, device: Optional[int]) -> None:
-        self._device = device
+        self.configure(device=device, update_device=True)
+
+    def _callback(self, indata, frames, time_info, status) -> None:
+        mono = indata[:, 0].copy()
+        emit_level = False
+        with self._lock:
+            if self._recording:
+                self._chunks.append(mono)
+                emit_level = True
+            elif self._keep_mic_warm and self._preroll_ms > 0:
+                max_samples = int(self._active_rate * (self._preroll_ms / 1000.0))
+                self._ring.append(mono)
+                self._ring_samples += mono.shape[0]
+                while self._ring and self._ring_samples - self._ring[0].shape[0] >= max_samples:
+                    dropped = self._ring.popleft()
+                    self._ring_samples -= dropped.shape[0]
+
+        if emit_level and self._on_level is not None:
+            rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
+            level = min(1.0, rms * 8.5)
+            try:
+                self._on_level(level)
+            except Exception:
+                pass
+
+    def _open_stream_locked(self) -> None:
+        if self._stream is not None:
+            return
+        self._active_rate = TARGET_SAMPLE_RATE
+        try:
+            self._stream = sd.InputStream(
+                device=self._device,
+                channels=1,
+                samplerate=TARGET_SAMPLE_RATE,
+                dtype="float32",
+                blocksize=512,
+                callback=self._callback,
+            )
+            self._stream.start()
+        except Exception:
+            if self._stream is not None:
+                try:
+                    self._stream.close()
+                except Exception:
+                    pass
+                self._stream = None
+            dev_info = sd.query_devices(self._device, "input")
+            native_rate = int(round(float(dev_info["default_samplerate"])))
+            self._active_rate = native_rate
+            self._stream = sd.InputStream(
+                device=self._device,
+                channels=1,
+                samplerate=native_rate,
+                dtype="float32",
+                blocksize=max(512, int(native_rate * 0.032)),
+                callback=self._callback,
+            )
+            self._stream.start()
+
+    def _close_stream(self) -> None:
+        with self._lock:
+            stream = self._stream
+            self._stream = None
+            self._ring.clear()
+            self._ring_samples = 0
+        if stream is not None:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def warm_up(self) -> bool:
+        """Open the lightweight pre-roll ring-buffer stream in background (best-effort)."""
+        with self._lock:
+            if not (self._keep_mic_warm and self._preroll_ms > 0):
+                return False
+            if self._stream is not None:
+                return True
+            try:
+                self._open_stream_locked()
+                return True
+            except Exception:
+                return False
 
     def start(self) -> None:
         with self._lock:
             if self._recording:
                 return
-            self._chunks = []
-            self._active_rate = TARGET_SAMPLE_RATE
-
-            def callback(indata, frames, time_info, status):
-                if not self._recording:
-                    return
-                mono = indata[:, 0].copy()
-                self._chunks.append(mono)
-                if self._on_level is not None:
-                    rms = float(np.sqrt(np.mean(mono * mono))) if mono.size else 0.0
-                    # Perceptual boost so normal speech fills 0.25..0.95 nicely
-                    level = min(1.0, rms * 8.5)
-                    try:
-                        self._on_level(level)
-                    except Exception:
-                        pass
+            # Prepend pre-roll ring buffer so the first syllable is never clipped!
+            if self._preroll_ms > 0 and self._ring:
+                self._chunks = list(self._ring)
+                self._ring.clear()
+                self._ring_samples = 0
+            else:
+                self._chunks = []
 
             self._recording = True
             try:
-                self._stream = sd.InputStream(
-                    device=self._device,
-                    channels=1,
-                    samplerate=TARGET_SAMPLE_RATE,
-                    dtype="float32",
-                    blocksize=512,
-                    callback=callback,
-                )
-                self._stream.start()
+                self._open_stream_locked()
             except Exception:
-                # Close half-created stream before fallback
-                if self._stream is not None:
-                    try:
-                        self._stream.close()
-                    except Exception:
-                        pass
-                    self._stream = None
-                # Fallback to device native sample rate and resample on stop
-                try:
-                    dev_info = sd.query_devices(self._device, "input")
-                    native_rate = int(round(float(dev_info["default_samplerate"])))
-                    self._active_rate = native_rate
-                    self._stream = sd.InputStream(
-                        device=self._device,
-                        channels=1,
-                        samplerate=native_rate,
-                        dtype="float32",
-                        blocksize=max(512, int(native_rate * 0.032)),
-                        callback=callback,
-                    )
-                    self._stream.start()
-                except Exception:
-                    self._recording = False
-                    if self._stream is not None:
-                        try:
-                            self._stream.close()
-                        except Exception:
-                            pass
-                        self._stream = None
-                    raise
+                self._recording = False
+                self._chunks = []
+                raise
 
-    def stop(self) -> np.ndarray:
+    def stop(self, *, capture_tail: bool = True) -> np.ndarray:
+        with self._lock:
+            if not self._recording:
+                return np.zeros((0,), dtype=np.float32)
+            tail = self._tail_ms if capture_tail else 0
+
+        # Capture brief release tail so the last syllable isn't cut off on key-up
+        if tail > 0:
+            time.sleep(tail / 1000.0)
+
         with self._lock:
             if not self._recording:
                 return np.zeros((0,), dtype=np.float32)
             self._recording = False
-            stream = self._stream
-            self._stream = None
-            rate = self._active_rate
-
-        if stream is not None:
-            try:
-                stream.stop()
-            finally:
-                stream.close()
-
-        with self._lock:
             chunks = self._chunks
             self._chunks = []
+            rate = self._active_rate
+            keep_open = self._keep_mic_warm and self._preroll_ms > 0
+            stream_to_close = None if keep_open else self._stream
+            if not keep_open:
+                self._stream = None
+                self._ring.clear()
+                self._ring_samples = 0
+
+        if stream_to_close is not None:
+            try:
+                stream_to_close.stop()
+            finally:
+                stream_to_close.close()
 
         if self._on_level is not None:
             try:
@@ -281,4 +660,8 @@ class AudioRecorder:
         return _resample_to_16k(audio, rate)
 
     def cancel(self) -> None:
-        self.stop()
+        self.stop(capture_tail=False)
+
+    def close(self) -> None:
+        self.cancel()
+        self._close_stream()

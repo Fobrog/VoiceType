@@ -31,13 +31,14 @@
 
 | Feature | What it gives you |
 | :--- | :--- |
-| 🌍 **10 UI Languages & Keyboard-Layout Mode** | Matches your **active Windows keyboard layout** (`RU` → Russian, `EN` → English, 40+ layouts!) or auto-detects across **99 languages** with a configurable **Priority Language** |
-| ⚡ **NVIDIA, AMD, Intel & CPU Support** | Native **NVIDIA CUDA**, **AMD Radeon / Intel Arc & Iris (Vulkan GPU)** (~17 MB runtime!), or regular **CPU** |
-| 🎮 **0% Idle CPU & Smart VRAM Unload** | Zero background CPU load; frees **~1.6 GB VRAM** automatically after 5 min of inactivity for games and wakes up instantly while you speak |
-| 🎛️ **Non-Intrusive Floating Pill** | Live voice equalizer that never steals cursor focus, freely draggable, hideable via `×`, tray click, or **"Only while recording"** mode |
-| 📋 **Clipboard Safe** | Pastes reliably in any keyboard layout and automatically restores your previous clipboard (text & screenshots) |
-| 🔍 **Resizable Settings + Custom Colors** | Resize Settings freely, scale UI font **80%–150%** (`A−` / `A+`), and customize app colors with **7 built-in themes + custom color pickers** |
-| 🔄 **One-Click Auto-Updates & Clean Uninstall** | Checks GitHub Releases automatically, keeps your settings & models, and removes everything cleanly when you uninstall |
+| ⚡ **GigaAM v3, Parakeet TDT v3 & 9 Whisper Models** | Ultra-fast ONNX engines (**GigaAM v3 ~216 MB** for Russian, **Parakeet v3 ~630 MB** for 25 EU languages) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU**, and **CPU** |
+| ✨ **Animated Floating HUD (Dot Scope / Wave / Bars)** | Smooth 60 FPS spring pop-up, Hex-style glowing **Dot Scope** voice matrix, fluid **Wave** or **Bars**, plus **Bottom / Top / Near Cursor / Custom** positioning |
+| 🔊 **8 Pleasant Sound Packs + Custom `.wav` & Volume** | Mechanical *Thock*, *Soft Drop*, *Minimal Click*, *Warm Wood*, *Crystal Chime*, *Analog*, *Pop*, *Classic*, or your own `.wav` files with a **0–100% volume slider** and live preview |
+| ⌨️ **Hybrid Hotkey + Pre-Roll Buffer + Paste Last** | Hold to talk, **double-tap to lock** hands-free recording, **Esc** to cancel, **450 ms pre-roll** + **200 ms tail** so syllables are never clipped, and **`Ctrl+Alt+V`** to re-paste |
+| 📝 **Word Replacements, Filler Cleanup & Searchable History** | Clean vocal fillers, set global or per-app word replacements & per-app Auto-Enter, and search **7-day local dictation history** |
+| 🎨 **Modern Sidebar Settings + Custom Colors & Zoom** | Clean 6-tab sidebar layout, **7 color themes + 4 custom color pickers**, and live font zoom **80%–150%** (`A−` / `A+`) |
+| 🌍 **Keyboard-Layout Mode & 10 UI Languages** | Automatically matches your active Windows keyboard layout (`RU` → Russian, `EN` → English, 40+ layouts) or Priority Language |
+| 🎮 **0% Idle CPU, Smart VRAM Unload & Auto-Updates** | Frees GPU memory after 5 min idle for games, restores clipboard safely, auto-updates via GitHub, and uninstalls cleanly |
 
 ---
 
@@ -62,11 +63,12 @@
 
 | Action | Control |
 | :--- | :--- |
-| 🎤 **Dictate (Push-to-Talk)** | Hold **`Right Ctrl`** *(or switch to Toggle mode in Settings)* |
-| 🖱️ **Click-to-Talk** | Left-click the floating microphone pill |
-| 🙈 **Hide / Show Pill** | Hover pill → click **`×`**, or **left-click** the tray mic icon |
+| 🎤 **Dictate (Hybrid)** | Hold **`Right Ctrl`** to speak, or **double-tap** to lock hands-free recording (`Esc` cancels) |
+| 🔁 **Paste Last Phrase** | Press **`Ctrl + Alt + V`** *(configurable in Settings)* |
+| 📜 **Searchable History** | Tray menu → **Searchable history...** *(keeps 7 days by default)* |
+| 🖱️ **Click-to-Talk** | Left-click the floating HUD pill |
+| 🙈 **Hide / Show HUD** | Hover pill → click **`×`**, or **left-click** the tray mic icon |
 | ⚙️ **Open Settings** | **Right-click** the floating pill or tray icon |
-| 🔁 **Re-paste Recent Phrase** | Tray menu → **Recent phrases** |
 | 🔍 **Resize Settings Font** | **`A−` / `100%` / `A+`** buttons, **`Ctrl +` / `Ctrl −` / `Ctrl 0`**, or **`Ctrl + Wheel`** |
 
 > [!TIP]
@@ -74,12 +76,14 @@
 
 ---
 
-### 🧠 Whisper Models
+### 🧠 Speech Models (GigaAM v3, Parakeet v3 & Whisper)
 
-You can switch between **9 built-in models** anytime in **Settings → Speech Recognition (Whisper)** *(language-specific models are automatically filtered by your interface or selected speech language)*:
+You can switch between **11 built-in models** anytime in **Settings → Speech & AI** *(language-specific models are automatically filtered by your interface or selected speech language)*:
 
 | Model | Download Size | Speed | Best For |
 | :--- | :---: | :---: | :--- |
+| **`gigaam-v3-e2e-rnnt`** *(Russian UI/speech)* | **~216 MB** *(ONNX)* | ⚡⚡⚡⚡⚡ Instant | Sber GigaAM v3 Russian ASR with built-in punctuation — works ultra-fast on any CPU/GPU without CUDA! |
+| **`parakeet-tdt-0.6b-v3`** | **~630 MB** *(ONNX)* | ⚡⚡⚡⚡⚡ Instant | NVIDIA Parakeet v3 covering 25 European languages (incl. EN & RU) with punctuation, zero CUDA needed |
 | **`large-v3-turbo-int8`** *(rec. GPU)* | ~770 MB *(547 MB Vulkan)* | ⚡⚡⚡⚡ Fastest GPU | 2× faster download & half VRAM, top accuracy across 99 languages |
 | **`large-v3-turbo-ru`** *(Russian UI/speech)* | ~770 MB | ⚡⚡⚡⚡ Fast GPU | Fine-tuned specifically for Russian speech & punctuation |
 | **`large-v3-turbo`** *(FP16)* | ~1.5 GB | ⚡⚡⚡ Fast GPU | Full-precision turbo model |
@@ -129,13 +133,14 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 | Возможность | Что это даёт |
 | :--- | :--- |
-| 🌍 **Язык по раскладке и 99 языков речи** | Автоматически диктует на языке **текущей раскладки Windows** (`RU` → русский, `EN` → английский, 40+ раскладок!) или через автоопределение с **Приоритетным языком** + 10 языков интерфейса |
-| ⚡ **NVIDIA, AMD, Intel и CPU** | Работает на **NVIDIA (CUDA)**, **AMD Radeon / Intel Arc и Iris (Vulkan GPU — движок всего 17 МБ!)** или на обычном **процессоре (CPU)** |
-| 🎮 **0% нагрузки в фоне и экономия VRAM** | В ожидании не грузит процессор; через 5 минут простоя освобождает **~1.6 ГБ видеопамяти** для игр и мгновенно просыпается, пока вы говорите |
-| 🎛️ **Удобная плавающая кнопка** | Живой эквалайзер, не забирает фокус у поля ввода, свободно перетаскивается, скрывается крестиком `×`, кликом по трею или автоматически (**«Только при записи»**) |
-| 📋 **Бережная работа с буфером обмена** | Надёжно вставляет текст в любой раскладке (RU / EN) и возвращает обратно ваш буфер обмена (включая скриншоты) |
-| 🔍 **Настройки с масштабом и своими цветами** | Окно Настроек растягивается, шрифт меняется от **80% до 150%**, а цвета программы настраиваются через **7 готовых тем и палитру цветов** |
-| 🔄 **Автообновление и чистое удаление** | Сама проверяет релизы на GitHub, обновляется в один клик с сохранением настроек и моделей, и удаляется полностью без мусора |
+| ⚡ **GigaAM v3, Parakeet v3 и 9 моделей Whisper** | Молниеносные ONNX-модели (**GigaAM v3 всего 216 МБ** для русского, **Parakeet v3 630 МБ** на 25 языков) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU** и **CPU** |
+| ✨ **Анимированная плашка HUD (Dot Scope / Волна / Столбики)** | Плавное 60 FPS появление, живая сетка точек **Dot Scope**, светящаяся **Волна** или эквалайзер + позиция **Снизу / Сверху / У курсора / Своя** |
+| 🔊 **8 приятных наборов звуков + свой `.wav` и громкость** | Механический *Thock*, *Мягкая капля*, *Клик*, *Дерево*, *Перезвон*, *Аналог*, *Поп*, *Классика* или свой `.wav` с **ползунком громкости 0–100%** и прослушиванием |
+| ⌨️ **Гибридная клавиша + предзапись 450 мс + повтор вставки** | Удержание или **двойное нажатие для фиксации** без удержания, **`Esc`** для отмены, буфер **450 мс до нажатия + 200 мс хвост** и **`Ctrl+Alt+V`** для повторной вставки |
+| 📝 **Автозамены слов, чистка слов-паразитов и история с поиском** | Очистка *«эээ / ммм / uh / um»*, глобальные и привязанные к программам замены слов, Авто-Enter по приложениям и **окно истории с поиском (7 дней)** |
+| 🎨 **Современные Настройки с боковым меню, цветами и масштабом** | Аккуратные 6 вкладок без перегрузки, **7 готовых тем + 4 своих цвета** и масштаб шрифта **80%–150%** (`A−` / `A+`) |
+| 🌍 **Язык по раскладке клавиатуры и 10 языков интерфейса** | Автоматически диктует на языке текущей раскладки Windows (`RU` → русский, `EN` → английский, 40+ раскладок) или через Приоритетный язык |
+| 🎮 **0% нагрузки в фоне, освобождение VRAM и автообновление** | Через 5 минут простоя освобождает видеопамять для игр, бережно восстанавливает буфер обмена, обновляется с GitHub и удаляется без мусора |
 
 ---
 
@@ -160,11 +165,12 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 | Действие | Управление |
 | :--- | :--- |
-| 🎤 **Диктовать (удержание)** | Зажать **`Правый Ctrl`** *(в Настройках можно переключить на режим нажатия)* |
-| 🖱️ **Диктовать мышкой** | Левый клик по плавающей кнопке микрофона |
-| 🙈 **Скрыть / показать кнопку** | Навести на кнопку → нажать **`×`** или **левый клик** по микрофону в трее |
-| ⚙️ **Открыть Настройки** | **Правый клик** по плавающей кнопке или по значку в трее (возле часов) |
-| 🔁 **Вставить прошлую фразу** | Меню в трее → **Последние фразы** |
+| 🎤 **Диктовать (гибридный режим)** | Зажать **`Правый Ctrl`** для диктовки или **нажать дважды** для фиксации без удержания (`Esc` — отмена) |
+| 🔁 **Вставить последнюю фразу** | Нажать **`Ctrl + Alt + V`** *(настраивается в Настройках)* |
+| 📜 **Поиск по истории диктовок** | Меню трея → **История диктовок (поиск)...** *(хранится 7 дней)* |
+| 🖱️ **Диктовать мышкой** | Левый клик по плавающей плашке микрофона |
+| 🙈 **Скрыть / показать плашку** | Навести на плашку → нажать **`×`** или **левый клик** по микрофону в трее |
+| ⚙️ **Открыть Настройки** | **Правый клик** по плавающей плашке или по значку в трее (возле часов) |
 | 🔍 **Изменить шрифт Настроек** | Кнопки **`A−` / `100%` / `A+`**, **`Ctrl +` / `Ctrl −` / `Ctrl 0`** или **`Ctrl + колёсико`** |
 
 > [!TIP]
@@ -172,12 +178,14 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 ---
 
-### 🧠 Модели Whisper
+### 🧠 Модели распознавания (GigaAM v3, Parakeet v3 и Whisper)
 
-В **Настройках → Распознавание речи (Whisper)** доступно **9 моделей** на выбор *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
+В **Настройках → Речь и модели** доступно **11 моделей** на выбор *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
 
 | Модель | Размер | Скорость | Кому подходит |
 | :--- | :---: | :---: | :--- |
+| **`gigaam-v3-e2e-rnnt`** *(для RU)* | **~216 МБ** *(ONNX)* | ⚡⚡⚡⚡⚡ Мгновенно | Русская модель от Сбера со знаками препинания — летает на любом ПК без CUDA! |
+| **`parakeet-tdt-0.6b-v3`** | **~630 МБ** *(ONNX)* | ⚡⚡⚡⚡⚡ Мгновенно | NVIDIA Parakeet v3 на 25 языков (RU + EN и др.) со знаками, без CUDA |
 | **`large-v3-turbo-int8`** *(реком. GPU)* | ~770 МБ *(547 МБ Vulkan)* | ⚡⚡⚡⚡ Быстро | В 2× быстрее скачивается и меньше VRAM, топ-точность на 99 языках |
 | **`large-v3-turbo-ru`** *(для RU)* | ~770 МБ | ⚡⚡⚡⚡ Быстро | Дообучена специально под русский язык и пунктуацию |
 | **`large-v3-turbo`** *(FP16)* | ~1.5 ГБ | ⚡⚡⚡ Быстро | Полная точность FP16 |

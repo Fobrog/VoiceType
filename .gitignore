@@ -13,6 +13,9 @@ setup/
 # Local runtime files, logs & downloaded models/CUDA
 models/
 cuda_libs/
+vulkan_bin/
 config.json
 config.tmp
+history.json
+history.tmp
 voicetype.log*

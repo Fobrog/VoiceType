@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import sys
 import threading
+import time
 from typing import Callable, Optional, Set
 
 from pynput import keyboard
@@ -236,7 +237,10 @@ def _matches_target(pressed: Set[str], target: Set[str]) -> bool:
 
 
 class GlobalHotkeyManager:
-    """Listens globally for the configured hotkey and fires hold/toggle callbacks."""
+    """Listens globally for dictation hotkey (hybrid/hold/toggle), Esc cancel, and paste-last."""
+
+    QUICK_TAP_MAX_SEC = 0.26
+    DOUBLE_TAP_WINDOW_SEC = 0.34
 
     def __init__(
         self,
@@ -246,37 +250,80 @@ class GlobalHotkeyManager:
         on_release_stop: Callable[[], None],
         on_toggle: Callable[[], None],
         on_cancel: Optional[Callable[[], None]] = None,
+        on_lock_changed: Optional[Callable[[bool], None]] = None,
+        paste_last_hotkey: str = "",
+        on_paste_last: Optional[Callable[[], None]] = None,
+        is_recording_cb: Optional[Callable[[], bool]] = None,
         verify_win32_state: bool = True,
     ) -> None:
         self._lock = threading.Lock()
         self._target: Set[str] = parse_hotkey(hotkey)
-        self._mode: str = mode  # "hold" or "toggle"
+        self._paste_last_target: Set[str] = parse_hotkey(paste_last_hotkey)
+        self._mode: str = mode  # "hybrid", "hold", or "toggle"
         self._on_press_start = on_press_start
         self._on_release_stop = on_release_stop
         self._on_toggle = on_toggle
         self._on_cancel = on_cancel
+        self._on_lock_changed = on_lock_changed
+        self._on_paste_last = on_paste_last
+        self._is_recording_cb = is_recording_cb
         self._verify_win32_state = verify_win32_state
 
         self._pressed: Set[str] = set()
         self._token_vks: dict[str, int] = {}
         self._active: bool = False
+        self._paste_last_active: bool = False
+        self._locked: bool = False
+        self._just_unlocked: bool = False
+        self._press_started_at: float = 0.0
+        self._last_quick_tap_at: float = 0.0
+        self._tap_timer: Optional[threading.Timer] = None
+        self._pending_tap_stop: bool = False
         self._paused: bool = False
         self._listener: Optional[keyboard.Listener] = None
 
-    def update(self, hotkey: str, mode: str) -> None:
+    @property
+    def is_locked(self) -> bool:
+        return self._locked
+
+    def _cancel_tap_timer_locked(self) -> None:
+        if self._tap_timer is not None:
+            self._tap_timer.cancel()
+            self._tap_timer = None
+        self._pending_tap_stop = False
+
+    def clear_lock(self) -> None:
         with self._lock:
+            self._cancel_tap_timer_locked()
+            was_locked = self._locked
+            self._locked = False
+            self._just_unlocked = False
+            self._active = False
+        if was_locked and self._on_lock_changed:
+            self._on_lock_changed(False)
+
+    def update(self, hotkey: str, mode: str, paste_last_hotkey: Optional[str] = None) -> None:
+        with self._lock:
+            self._cancel_tap_timer_locked()
             self._target = parse_hotkey(hotkey)
+            if paste_last_hotkey is not None:
+                self._paste_last_target = parse_hotkey(paste_last_hotkey)
             self._mode = mode
             self._pressed.clear()
             self._token_vks.clear()
             self._active = False
+            self._paste_last_active = False
+            self._locked = False
 
     def set_paused(self, paused: bool) -> None:
         with self._lock:
+            self._cancel_tap_timer_locked()
             self._paused = paused
             self._pressed.clear()
             self._token_vks.clear()
             self._active = False
+            self._paste_last_active = False
+            self._locked = False
 
     def start(self) -> None:
         if self._listener is not None:
@@ -289,6 +336,8 @@ class GlobalHotkeyManager:
         self._listener.start()
 
     def stop(self) -> None:
+        with self._lock:
+            self._cancel_tap_timer_locked()
         if self._listener is not None:
             try:
                 self._listener.stop()
@@ -308,6 +357,18 @@ class GlobalHotkeyManager:
                 self._token_vks.pop(tok, None)
         if self._active and not _matches_target(self._pressed, self._target):
             self._active = False
+        if self._paste_last_active and not _matches_target(self._pressed, self._paste_last_target):
+            self._paste_last_active = False
+
+    def _on_deferred_tap_timeout(self) -> None:
+        fire_stop = False
+        with self._lock:
+            self._tap_timer = None
+            if self._pending_tap_stop and not self._locked and not self._paused:
+                self._pending_tap_stop = False
+                fire_stop = True
+        if fire_stop:
+            self._on_release_stop()
 
     def _handle_press(self, key) -> None:
         token = key_to_token(key)
@@ -319,33 +380,85 @@ class GlobalHotkeyManager:
             vk = _TOKEN_TO_VK.get(token)
 
         fire_start = False
+        fire_stop = False
         fire_toggle = False
         fire_cancel = False
+        fire_paste_last = False
+        lock_state_evt: Optional[bool] = None
+        now = time.monotonic()
 
         with self._lock:
             if self._paused:
                 return
             self._prune_stale_keys()
-            self._pressed.add(token)
-            if vk is not None:
-                self._token_vks[token] = int(vk)
-            if not self._active and _matches_target(self._pressed, self._target):
-                self._active = True
-                if self._mode == "hold":
-                    fire_start = True
-                else:
-                    fire_toggle = True
-            elif (
-                self._active
-                and self._mode == "hold"
-                and len(self._target) == 1
-                and not _matches_target(self._pressed, self._target)
-            ):
-                self._active = False
-                fire_cancel = True
 
-        if fire_start:
+            # Esc immediately cancels any active or locked dictation
+            if token == "esc" and "esc" not in self._target:
+                rec_now = self._active or self._locked or self._pending_tap_stop or (
+                    bool(self._is_recording_cb()) if self._is_recording_cb else False
+                )
+                if rec_now:
+                    self._cancel_tap_timer_locked()
+                    if self._locked:
+                        lock_state_evt = False
+                    self._locked = False
+                    self._active = False
+                    fire_cancel = True
+            else:
+                self._pressed.add(token)
+                if vk is not None:
+                    self._token_vks[token] = int(vk)
+
+                # Secondary shortcut: Paste last dictation
+                if (
+                    self._paste_last_target
+                    and not self._paste_last_active
+                    and _matches_target(self._pressed, self._paste_last_target)
+                ):
+                    self._paste_last_active = True
+                    fire_paste_last = True
+                elif not self._active and _matches_target(self._pressed, self._target):
+                    self._active = True
+                    self._press_started_at = now
+                    if self._mode == "hybrid":
+                        if self._locked:
+                            # Single press while locked -> unlock and stop recording
+                            self._cancel_tap_timer_locked()
+                            self._locked = False
+                            self._just_unlocked = True
+                            lock_state_evt = False
+                            fire_stop = True
+                        elif self._pending_tap_stop and (now - self._last_quick_tap_at) <= self.DOUBLE_TAP_WINDOW_SEC:
+                            # Quick second press -> lock continuous hands-free dictation!
+                            self._cancel_tap_timer_locked()
+                            self._locked = True
+                            lock_state_evt = True
+                        else:
+                            self._cancel_tap_timer_locked()
+                            fire_start = True
+                    elif self._mode == "hold":
+                        fire_start = True
+                    else:
+                        fire_toggle = True
+                elif (
+                    self._active
+                    and self._mode in ("hold", "hybrid")
+                    and not self._locked
+                    and len(self._target) == 1
+                    and not _matches_target(self._pressed, self._target)
+                ):
+                    self._cancel_tap_timer_locked()
+                    self._active = False
+                    fire_cancel = True
+
+        if lock_state_evt is not None and self._on_lock_changed:
+            self._on_lock_changed(lock_state_evt)
+        if fire_paste_last and self._on_paste_last:
+            self._on_paste_last()
+        elif fire_start:
             self._on_press_start()
+        elif fire_stop:
+            self._on_release_stop()
         elif fire_toggle:
             self._on_toggle()
         elif fire_cancel and self._on_cancel:
@@ -357,11 +470,11 @@ class GlobalHotkeyManager:
             return
 
         fire_stop = False
+        now = time.monotonic()
 
         with self._lock:
             self._pressed.discard(token)
             self._token_vks.pop(token, None)
-            # Also clear generic/side twin just in case Windows sends paired release
             if token == "ctrl":
                 for twin in ("ctrl_l", "ctrl_r"):
                     self._pressed.discard(twin)
@@ -375,10 +488,28 @@ class GlobalHotkeyManager:
                     self._pressed.discard(twin)
                     self._token_vks.pop(twin, None)
 
+            if self._paste_last_active and not _matches_target(self._pressed, self._paste_last_target):
+                self._paste_last_active = False
+
             if self._active and not _matches_target(self._pressed, self._target):
                 self._active = False
-                if self._mode == "hold" and not self._paused:
-                    fire_stop = True
+                if self._just_unlocked:
+                    self._just_unlocked = False
+                elif not self._paused:
+                    if self._mode == "hold":
+                        fire_stop = True
+                    elif self._mode == "hybrid" and not self._locked:
+                        held_for = now - self._press_started_at
+                        if held_for <= self.QUICK_TAP_MAX_SEC:
+                            self._last_quick_tap_at = now
+                            self._cancel_tap_timer_locked()
+                            self._pending_tap_stop = True
+                            t = threading.Timer(self.DOUBLE_TAP_WINDOW_SEC, self._on_deferred_tap_timeout)
+                            t.daemon = True
+                            self._tap_timer = t
+                            t.start()
+                        else:
+                            fire_stop = True
 
         if fire_stop:
             self._on_release_stop()

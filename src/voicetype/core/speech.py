@@ -22,6 +22,7 @@ from voicetype.core.cuda import (
 )
 from voicetype.core.downloader import format_progress_detail
 from voicetype.core.gpu import detect_gpus
+from voicetype.core.onnx_asr_engine import OnnxAsrEngine, is_onnx_asr_model
 from voicetype.core.vulkan_whisper import VulkanWhisperServer
 from voicetype.i18n import resolve_priority_language, t
 
@@ -369,6 +370,7 @@ class WhisperTranscriber:
     def __init__(self) -> None:
         self._model: Optional[WhisperModel] = None
         self._vulkan: Optional[VulkanWhisperServer] = None
+        self._onnx: Optional[OnnxAsrEngine] = None
         self._lock = threading.Lock()
         self._load_event = threading.Event()
         self._load_event.set()
@@ -383,7 +385,11 @@ class WhisperTranscriber:
 
     @property
     def is_loaded(self) -> bool:
-        return self._model is not None or (self._vulkan is not None and self._vulkan.is_running)
+        return (
+            self._model is not None
+            or (self._vulkan is not None and self._vulkan.is_running)
+            or (self._onnx is not None and self._onnx.is_loaded)
+        )
 
     @property
     def is_loading(self) -> bool:
@@ -405,21 +411,27 @@ class WhisperTranscriber:
             return t("backend_not_loaded")
         if self._active_device == "vulkan":
             return f"{self._model_size} • Vulkan ({self._active_compute})"
+        if self._active_device == "onnx":
+            return f"{self._model_size} • ONNX ({self._active_compute})"
         dev = "GPU (CUDA)" if self._active_device == "cuda" else "CPU"
         return f"{self._model_size} • {dev} ({self._active_compute})"
 
     def unload(self) -> bool:
-        """Release the Whisper model from GPU VRAM / RAM (supports CUDA, Vulkan, and CPU)."""
+        """Release the ASR model from GPU VRAM / RAM (supports CUDA, Vulkan, ONNX, and CPU)."""
         with self._lock:
             if not self.is_loaded or self._loading or self._active_transcriptions > 0:
                 return False
             self._model = None
             vk = self._vulkan
             self._vulkan = None
+            ox = self._onnx
+            self._onnx = None
         if vk is not None:
             vk.stop()
+        if ox is not None:
+            ox.unload()
         gc.collect()
-        log.info("Whisper model unloaded from VRAM/RAM")
+        log.info("Speech model unloaded from VRAM/RAM")
         return True
 
     def wait_until_loaded(self, timeout: float = 120.0) -> None:
@@ -463,7 +475,7 @@ class WhisperTranscriber:
                 if (
                     self.is_loaded
                     and self._model_size == model_size
-                    and (device == "auto" or device == self._active_device)
+                    and (device == "auto" or device == self._active_device or is_onnx_asr_model(model_size))
                 ):
                     return self.backend_label
 
@@ -479,16 +491,38 @@ class WhisperTranscriber:
                     self._model = None
                     old_vk = self._vulkan
                     self._vulkan = None
+                    old_ox = self._onnx
+                    self._onnx = None
 
             if not wait_existing:
                 if old_vk is not None:
                     old_vk.stop()
+                if old_ox is not None:
+                    old_ox.unload()
                 break
             waited_for_load = True
             self._load_event.wait(timeout=120.0)
 
         try:
             t0 = time.perf_counter()
+
+            # Fast ONNX ASR path (GigaAM v3 E2E RNN-T / NVIDIA Parakeet TDT v3 — works on any PC, zero CUDA!)
+            if is_onnx_asr_model(model_size):
+                try:
+                    ox = OnnxAsrEngine()
+                    ct_label = ox.load(model_size, on_progress=on_progress)
+                    with self._lock:
+                        self._onnx = ox
+                        self._model_size = model_size
+                        self._active_device = "onnx"
+                        self._active_compute = ct_label
+                        self._has_loaded_once = True
+                    log.info("Loaded %s in %.2fs", self.backend_label, time.perf_counter() - t0)
+                    return self.backend_label
+                except Exception as ox_exc:
+                    err_msg = t("err_model_load_failed", err=ox_exc)
+                    self._last_load_error = err_msg
+                    raise RuntimeError(err_msg) from ox_exc
             gpu_info = detect_gpus()
             has_nv = cuda_available() or nvidia_gpu_present()
             wants_vulkan = (device == "vulkan") or (
@@ -624,7 +658,12 @@ class WhisperTranscriber:
         with self._lock:
             model = self._model
             vulkan = self._vulkan
-            if model is None and (vulkan is None or not vulkan.is_running):
+            onnx_eng = self._onnx
+            if (
+                model is None
+                and (vulkan is None or not vulkan.is_running)
+                and (onnx_eng is None or not onnx_eng.is_loaded)
+            ):
                 raise RuntimeError(t("err_model_not_loaded"))
             self._active_transcriptions += 1
             beam = 2 if self._active_device == "cpu" else 3
@@ -633,6 +672,18 @@ class WhisperTranscriber:
             lang_mode = language or "auto"
             lang_arg = None if lang_mode in ("auto", "ru_en", "auto_all") else lang_mode
             prompt_arg = initial_prompt.strip() or None
+
+            # ONNX ASR path (GigaAM v3 / Parakeet TDT v3)
+            if onnx_eng is not None and onnx_eng.is_loaded:
+                raw_text, default_lang = onnx_eng.transcribe(speech_audio)
+                elapsed = time.perf_counter() - t0
+                cleaned = _clean_text(raw_text, rms)
+                return TranscriptionResult(
+                    text=cleaned,
+                    language=default_lang or (lang_mode if lang_arg is not None else ""),
+                    elapsed_sec=elapsed,
+                    audio_sec=audio_sec,
+                )
 
             # Vulkan whisper.cpp GPU backend path
             if vulkan is not None and vulkan.is_running:

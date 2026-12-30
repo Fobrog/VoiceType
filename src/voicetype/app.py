@@ -12,18 +12,22 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from voicetype import APP_NAME, APP_VERSION, GITHUB_REPO
 from voicetype.core.audio import AudioRecorder, play_cue, resolve_device_index
-from voicetype.config import APP_DIR, IS_FROZEN, AppConfig
+from voicetype.core.history import DictationHistoryStore
+from voicetype.core.text_processing import process_dictated_text, should_auto_enter
+from voicetype.config import APP_DIR, HISTORY_PATH, IS_FROZEN, AppConfig
 from voicetype.i18n import resolve_priority_language, set_language, t
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey
 from voicetype.system.text_input import (
     get_foreground_hwnd,
     get_keyboard_layout_language,
+    get_window_process_name,
     inject_text,
     is_valid_target_hwnd,
     set_autostart,
 )
 from voicetype.core.speech import WhisperTranscriber
 from voicetype.ui.floating_button import FloatingMicButton
+from voicetype.ui.history_dialog import HistoryDialog
 from voicetype.ui.progress_window import ModelProgressWindow
 from voicetype.ui.settings_dialog import SettingsDialog
 from voicetype.ui.theme import ThemePalette, theme_from_config
@@ -42,6 +46,8 @@ class VoiceController(QObject):
     _sig_stop_recording = Signal()
     _sig_cancel_recording = Signal()
     _sig_toggle_recording = Signal()
+    _sig_lock_changed = Signal(bool)
+    _sig_paste_last = Signal()
     _sig_audio_level = Signal(float)
     _sig_model_status = Signal(str)
     _sig_model_progress = Signal(str, int, str)  # (stage, percent, detail)
@@ -60,11 +66,17 @@ class VoiceController(QObject):
         self._app = app
         self._config = AppConfig.load()
         set_language(self._config.ui_language)
-        self._history: List[str] = []
+        self._history_store = DictationHistoryStore(
+            HISTORY_PATH,
+            retention_days=getattr(self._config, "history_retention_days", 7),
+        )
+        self._last_phrase: str = (self._history_store.recent_texts(1) or [""])[0]
         self._state: str = "loading"
         self._target_hwnd: Optional[int] = None
         self._recording_layout_lang: Optional[str] = None
+        self._recording_app_name: str = ""
         self._settings_dialog: Optional[SettingsDialog] = None
+        self._history_dialog: Optional[HistoryDialog] = None
         self._update_progress_dlg: Optional[QProgressDialog] = None
         self._transcribing: bool = False
         self._recording_started_at: float = 0.0
@@ -75,7 +87,11 @@ class VoiceController(QObject):
         self._recorder = AudioRecorder(
             device=device_idx,
             on_level=lambda lvl: self._sig_audio_level.emit(lvl),
+            keep_mic_warm=bool(getattr(self._config, "keep_mic_warm", True)),
+            preroll_ms=int(getattr(self._config, "audio_preroll_ms", 450)),
+            tail_ms=int(getattr(self._config, "audio_tail_ms", 200)),
         )
+        self._recorder.warm_up()
         self._transcriber = WhisperTranscriber()
 
         # UI: Floating button + System tray (styled with saved color theme)
@@ -83,6 +99,8 @@ class VoiceController(QObject):
         self._floating = FloatingMicButton(
             hotkey_label=format_hotkey(self._config.hotkey),
             theme=initial_theme,
+            animation_style=getattr(self._config, "hud_animation", "dot_scope"),
+            position_mode=getattr(self._config, "hud_position", "bottom"),
         )
         self._floating.restore_position(self._config.floating_x, self._config.floating_y)
         self._floating.clicked.connect(self._on_floating_clicked)
@@ -100,10 +118,14 @@ class VoiceController(QObject):
             on_unload_vram=lambda: self.unload_model_now(auto=False),
             on_check_updates=lambda: self.check_updates_async(manual=True),
             on_replay_history=self._replay_history_item,
+            on_open_history=self.open_history,
+            on_paste_last=self.paste_last_dictation,
             on_quit=self.shutdown,
             theme=initial_theme,
             parent=self,
         )
+        self._tray.set_paste_last_label(format_hotkey(getattr(self._config, "paste_last_hotkey", "ctrl+alt+v")))
+        self._tray.update_history(self._history_store.recent_texts(12))
         self._tray.apply_scale(self._config.ui_font_scale)
         self._tray.show()
         self._progress_win = ModelProgressWindow(
@@ -120,6 +142,8 @@ class VoiceController(QObject):
         self._sig_stop_recording.connect(self.stop_recording_and_transcribe)
         self._sig_cancel_recording.connect(self.cancel_recording)
         self._sig_toggle_recording.connect(self.toggle_recording)
+        self._sig_lock_changed.connect(self._floating.set_locked)
+        self._sig_paste_last.connect(self.paste_last_dictation)
         self._sig_audio_level.connect(self._floating.set_audio_level)
         self._sig_model_status.connect(self._on_model_status)
         self._sig_model_progress.connect(self._on_model_progress)
@@ -133,7 +157,7 @@ class VoiceController(QObject):
         self._sig_update_progress.connect(self._on_update_download_progress)
         self._sig_update_launched.connect(self._on_update_installer_launched)
 
-        # Global hotkey manager
+        # Global hotkey manager (hybrid / hold / toggle + Esc cancel + Paste-Last)
         self._hotkeys = GlobalHotkeyManager(
             hotkey=self._config.hotkey,
             mode=self._config.trigger_mode,
@@ -141,6 +165,10 @@ class VoiceController(QObject):
             on_release_stop=lambda: self._sig_stop_recording.emit(),
             on_toggle=lambda: self._sig_toggle_recording.emit(),
             on_cancel=lambda: self._sig_cancel_recording.emit(),
+            on_lock_changed=lambda locked: self._sig_lock_changed.emit(locked),
+            paste_last_hotkey=getattr(self._config, "paste_last_hotkey", "ctrl+alt+v"),
+            on_paste_last=lambda: self._sig_paste_last.emit(),
+            is_recording_cb=lambda: self._recorder.is_recording,
         )
         self._hotkeys.start()
 
@@ -165,17 +193,25 @@ class VoiceController(QObject):
     def _effective_github_repo(self) -> str:
         return (self._config.github_repo or GITHUB_REPO or "").strip()
 
+    def _play_cue(self, kind: str) -> None:
+        cfg = self._config
+        play_cue(
+            kind,
+            cfg.sound_effects,
+            theme=getattr(cfg, "sound_theme", "thock"),
+            volume=getattr(cfg, "sound_volume", 65),
+            custom_start=getattr(cfg, "custom_start_sound", ""),
+            custom_stop=getattr(cfg, "custom_stop_sound", ""),
+        )
+
     def _own_hwnds(self) -> tuple[int, ...]:
         hwnds = [int(self._floating.winId())]
-        try:
-            hwnds.append(int(self._progress_win.winId()))
-        except Exception:
-            pass
-        if self._settings_dialog is not None:
-            try:
-                hwnds.append(int(self._settings_dialog.winId()))
-            except Exception:
-                pass
+        for w in (self._progress_win, self._settings_dialog, self._history_dialog):
+            if w is not None:
+                try:
+                    hwnds.append(int(w.winId()))
+                except Exception:
+                    pass
         return tuple(hwnds)
 
     def _effective_floating_mode(self) -> str:
@@ -197,9 +233,12 @@ class VoiceController(QObject):
                 self._floating.show_without_focus()
         else:
             if self._floating.isVisible():
-                self._floating.hide()
+                if mode == "recording":
+                    self._floating.hide_animated()
+                else:
+                    self._floating.hide()
 
-        self._tray.sync_checks(mode, self._floating.isVisible(), self._config.auto_enter)
+        self._tray.sync_checks(mode, should_show, self._config.auto_enter)
         self._tray.set_unload_enabled(self._transcriber.is_loaded)
 
     def _set_ui_state(self, state: str, short_msg: str = "", flash_ms: int = 0) -> None:
@@ -208,7 +247,12 @@ class VoiceController(QObject):
         self._sync_floating_visibility()
 
         hk = format_hotkey(self._config.hotkey)
-        mode_short = t("mode_short_hold") if self._config.trigger_mode == "hold" else t("mode_short_toggle")
+        if self._config.trigger_mode == "hybrid":
+            mode_short = t("mode_short_hybrid")
+        elif self._config.trigger_mode == "hold":
+            mode_short = t("mode_short_hold")
+        else:
+            mode_short = t("mode_short_toggle")
         backend = self._transcriber.backend_label
 
         if state == "loading":
@@ -307,7 +351,7 @@ class VoiceController(QObject):
 
         if show_toast:
             hk = format_hotkey(self._config.hotkey)
-            mode_hint = t("mode_hint_hold") if self._config.trigger_mode == "hold" else t("mode_hint_toggle")
+            mode_hint = t("mode_hint_hold") if self._config.trigger_mode in ("hold", "hybrid") else t("mode_hint_toggle")
             self._tray.showMessage(
                 t("toast_ready_title", app=APP_NAME),
                 t("toast_ready_body", mode_hint=mode_hint, hk=hk, backend=backend),
@@ -377,8 +421,9 @@ class VoiceController(QObject):
             if not self._transcriber.is_loading:
                 self._load_model_async(show_toast=False, skip_warmup=True, silent_ui=True)
 
-        # Remember currently focused external window & its keyboard layout before starting
+        # Remember currently focused external window, process name & keyboard layout before starting
         self._track_external_foreground()
+        self._recording_app_name = get_window_process_name(self._target_hwnd or 0)
         if self._config.language == "keyboard":
             self._recording_layout_lang = get_keyboard_layout_language(self._target_hwnd)
         else:
@@ -388,7 +433,7 @@ class VoiceController(QObject):
             self._recorder.start()
         except Exception as exc:
             log.exception("Mic start failed")
-            play_cue("error", self._config.sound_effects)
+            self._play_cue("error")
             self._set_ui_state("error", t("float_no_mic"), flash_ms=2500)
             self._tray.showMessage(
                 t("toast_mic_err_title", app=APP_NAME),
@@ -403,21 +448,23 @@ class VoiceController(QObject):
         self._last_activity = now
         if not self._idle_timer.isActive():
             self._idle_timer.start()
-        play_cue("start", self._config.sound_effects)
+        self._play_cue("start")
         self._set_ui_state("recording")
 
     def cancel_recording(self) -> None:
+        self._hotkeys.clear_lock()
         if not self._recorder.is_recording:
             return
         self._recorder.cancel()
         self._set_ui_state("idle")
 
     def stop_recording_and_transcribe(self) -> None:
+        self._hotkeys.clear_lock()
         if not self._recorder.is_recording:
             return
 
-        audio = self._recorder.stop()
-        play_cue("stop", self._config.sound_effects)
+        audio = self._recorder.stop(capture_tail=True)
+        self._play_cue("stop")
 
         if audio.size < 3200:  # < 0.2 sec
             self._set_ui_state("idle")
@@ -488,6 +535,7 @@ class VoiceController(QObject):
     def _on_floating_moved(self, x: int, y: int) -> None:
         self._config.floating_x = x
         self._config.floating_y = y
+        self._config.hud_position = "custom"
         self._config.save()
 
     def _on_transcription_done(self, text: str, elapsed: float, lang: str) -> None:
@@ -497,17 +545,33 @@ class VoiceController(QObject):
             self._set_ui_state("idle")
             return
 
-        log.info("Transcribed in %.2fs (lang=%s, chars=%d)", elapsed, lang or "auto", len(text))
-        self._add_history(text)
-
         cfg = self._config
+        app_name = self._recording_app_name or get_window_process_name(self._target_hwnd or 0)
+        final_text = process_dictated_text(
+            text,
+            active_app=app_name,
+            clean_fillers=bool(getattr(cfg, "clean_filler_words", False)),
+            replacements=getattr(cfg, "word_replacements", None),
+        )
+        if not final_text:
+            self._set_ui_state("idle")
+            return
+
+        log.info("Transcribed in %.2fs (lang=%s, chars=%d)", elapsed, lang or "auto", len(final_text))
+        self._add_history(final_text, language=lang, app_name=app_name)
+
         target = self._target_hwnd
         own = self._own_hwnds()
+        use_enter = should_auto_enter(
+            cfg.auto_enter,
+            app_name,
+            getattr(cfg, "auto_enter_apps", ""),
+        )
 
         def do_paste() -> None:
             inject_text(
-                text,
-                auto_enter=cfg.auto_enter,
+                final_text,
+                auto_enter=use_enter,
                 trailing_space=cfg.trailing_space,
                 restore_clipboard=cfg.restore_clipboard,
                 paste_delay_ms=cfg.paste_delay_ms,
@@ -516,12 +580,12 @@ class VoiceController(QObject):
             )
 
         threading.Thread(target=do_paste, daemon=True).start()
-        play_cue("done", self._config.sound_effects)
+        self._play_cue("done")
         self._set_ui_state("done", t("float_done"), flash_ms=1300)
 
     def _on_transcription_error(self, err: str) -> None:
         self._transcribing = False
-        play_cue("error", self._config.sound_effects)
+        self._play_cue("error")
         self._set_ui_state("error", t("float_ai_error"), flash_ms=2600)
         self._tray.showMessage(
             t("toast_transcribe_err_title", app=APP_NAME),
@@ -530,14 +594,42 @@ class VoiceController(QObject):
             4000,
         )
 
-    def _add_history(self, text: str) -> None:
-        if text in self._history:
-            self._history.remove(text)
-        self._history.insert(0, text)
-        self._history = self._history[:12]
-        self._tray.update_history(self._history)
+    def _add_history(self, text: str, *, language: str = "", app_name: str = "") -> None:
+        self._last_phrase = text
+        self._history_store.add(text, language=language, app_name=app_name)
+        self._tray.update_history(self._history_store.recent_texts(12))
+        if self._history_dialog is not None and self._history_dialog.isVisible():
+            self._history_dialog.refresh()
         if not self._fg_timer.isActive():
             self._fg_timer.start()
+
+    def paste_last_dictation(self) -> None:
+        """Re-paste the most recent dictation into the active window (global Ctrl+Alt+V)."""
+        phrase = self._last_phrase or (self._history_store.recent_texts(1) or [""])[0]
+        if not phrase:
+            return
+        self._track_external_foreground()
+        self._replay_history_item(phrase)
+
+    def open_history(self) -> None:
+        if self._history_dialog is not None and self._history_dialog.isVisible():
+            self._history_dialog.refresh()
+            self._history_dialog.raise_()
+            self._history_dialog.activateWindow()
+            return
+        self._track_external_foreground()
+        dlg = HistoryDialog(
+            self._history_store,
+            scale_pct=self._config.ui_font_scale,
+            theme=theme_from_config(self._config),
+            on_changed=lambda: self._tray.update_history(self._history_store.recent_texts(12)),
+        )
+        self._history_dialog = dlg
+        dlg.paste_requested.connect(self._replay_history_item)
+        dlg.finished.connect(lambda: setattr(self, "_history_dialog", None))
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
 
     def _replay_history_item(self, text: str) -> None:
         cfg = self._config
@@ -724,12 +816,17 @@ class VoiceController(QObject):
         if self._recorder.is_recording:
             self.cancel_recording()
         self._hotkeys.set_paused(True)
-        dlg = SettingsDialog(self._config, self._transcriber.backend_label)
+        dlg = SettingsDialog(
+            self._config,
+            self._transcriber.backend_label,
+            history_count=len(self._history_store.entries()),
+        )
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
         dlg.theme_preview_changed.connect(self._apply_theme_to_ui)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
+        dlg.open_history_requested.connect(self.open_history)
         dlg.finished.connect(self._on_settings_closed)
         dlg.show()
         dlg.raise_()
@@ -751,18 +848,37 @@ class VoiceController(QObject):
         self._config.save()
 
         set_language(new_cfg.ui_language)
+        self._history_store.set_retention_days(getattr(new_cfg, "history_retention_days", 7))
+        self._tray.update_history(self._history_store.recent_texts(12))
+        self._tray.set_paste_last_label(format_hotkey(getattr(new_cfg, "paste_last_hotkey", "")))
         self._apply_theme_to_ui(theme_from_config(new_cfg))
         self._tray.retranslate_ui()
         self._tray.apply_scale(new_cfg.ui_font_scale)
         self._progress_win.retranslate_ui()
         self._progress_win.apply_scale(new_cfg.ui_font_scale)
-        self._hotkeys.update(new_cfg.hotkey, new_cfg.trigger_mode)
+        self._hotkeys.update(
+            new_cfg.hotkey,
+            new_cfg.trigger_mode,
+            paste_last_hotkey=getattr(new_cfg, "paste_last_hotkey", ""),
+        )
         self._floating.set_hotkey_label(format_hotkey(new_cfg.hotkey))
+        self._floating.set_animation_style(getattr(new_cfg, "hud_animation", "dot_scope"))
+        self._floating.set_position_mode(
+            getattr(new_cfg, "hud_position", "bottom"),
+            new_cfg.floating_x,
+            new_cfg.floating_y,
+        )
         self._floating.update()
         self._sync_floating_visibility()
 
         dev_idx = resolve_device_index(new_cfg.input_device, new_cfg.input_device_name)
-        self._recorder.set_device(dev_idx)
+        self._recorder.configure(
+            device=dev_idx,
+            update_device=True,
+            keep_mic_warm=bool(getattr(new_cfg, "keep_mic_warm", True)),
+            preroll_ms=int(getattr(new_cfg, "audio_preroll_ms", 450)),
+            tail_ms=int(getattr(new_cfg, "audio_tail_ms", 200)),
+        )
         set_autostart(new_cfg.autostart, APP_DIR)
 
         if new_cfg.model_size != old_model or new_cfg.device != old_device:
@@ -787,8 +903,10 @@ class VoiceController(QObject):
         self._fg_timer.stop()
         self._idle_timer.stop()
         self._hotkeys.stop()
-        self._recorder.cancel()
+        self._recorder.close()
         self._transcriber.unload()
+        if self._history_dialog is not None:
+            self._history_dialog.close()
         self._progress_win.close()
         self._tray.hide()
         self._floating.close()

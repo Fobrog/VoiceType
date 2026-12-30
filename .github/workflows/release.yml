@@ -64,7 +64,7 @@ jobs:
       - name: Install build & runtime dependencies (CPU bundle; CUDA downloads on-demand)
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir faster-whisper sounddevice numpy PySide6-Essentials pywin32 pynput pyinstaller pillow
+          pip install --no-cache-dir faster-whisper onnx-asr sounddevice numpy PySide6-Essentials pywin32 pynput pyinstaller pillow
 
       - name: Run unit and UI tests
         env:
