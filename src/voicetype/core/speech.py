@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gc
 import logging
+import os
 import re
 import threading
 import time
@@ -239,7 +240,7 @@ def _resolve_or_download_model(
     download_root: Optional[str],
     on_progress: Optional[Callable[[str, int, str], None]] = None,
 ) -> str:
-    """Return local cached model directory, downloading with real 0-100% progress if missing."""
+    """Return local cached model directory, downloading with real 0-100% progress and resilient fallbacks."""
     # 1. Instant local cache hit (zero network I/O)
     try:
         cached = _fw_download_model(
@@ -261,18 +262,57 @@ def _resolve_or_download_model(
     if on_progress:
         on_progress(stage, 0, "")
 
-    tqdm_cls = _make_hf_progress_tqdm_class(stage, on_progress)
-    kwargs = {
-        "allow_patterns": _WHISPER_ALLOW_PATTERNS,
-        "tqdm_class": tqdm_cls,
-    }
-    if download_root is not None:
-        kwargs["cache_dir"] = download_root
+    # Try 3 transport strategies so ISP/DPI/Xet issues don't stall first-time downloads:
+    # (1) Standard HF Hub, (2) Direct HTTPS without Xet, (3) Public HF mirror without Xet.
+    strategies = [
+        ("huggingface.co", False, None),
+        ("huggingface.co (direct HTTPS)", True, None),
+        ("hf-mirror.com", True, "https://hf-mirror.com"),
+    ]
+    last_exc: Optional[Exception] = None
+    prev_xet_env = os.environ.get("HF_HUB_DISABLE_XET")
+    prev_xet_const = getattr(huggingface_hub.constants, "HF_HUB_DISABLE_XET", False)
 
-    local_dir = huggingface_hub.snapshot_download(repo_id, **kwargs)
-    if on_progress:
-        on_progress(stage, 100, "")
-    return local_dir
+    try:
+        for label, disable_xet, endpoint in strategies:
+            try:
+                if disable_xet:
+                    os.environ["HF_HUB_DISABLE_XET"] = "1"
+                    huggingface_hub.constants.HF_HUB_DISABLE_XET = True
+                else:
+                    if prev_xet_env is None:
+                        os.environ.pop("HF_HUB_DISABLE_XET", None)
+                    else:
+                        os.environ["HF_HUB_DISABLE_XET"] = prev_xet_env
+                    huggingface_hub.constants.HF_HUB_DISABLE_XET = prev_xet_const
+
+                tqdm_cls = _make_hf_progress_tqdm_class(stage, on_progress)
+                kwargs: dict = {
+                    "allow_patterns": _WHISPER_ALLOW_PATTERNS,
+                    "tqdm_class": tqdm_cls,
+                    "etag_timeout": 20,
+                }
+                if download_root is not None:
+                    kwargs["cache_dir"] = download_root
+                if endpoint is not None:
+                    kwargs["endpoint"] = endpoint
+
+                log.info("Downloading Whisper model '%s' via %s", repo_id, label)
+                local_dir = huggingface_hub.snapshot_download(repo_id, **kwargs)
+                if on_progress:
+                    on_progress(stage, 100, "")
+                return local_dir
+            except Exception as exc:
+                last_exc = exc
+                log.warning("Download attempt via %s failed: %s", label, exc)
+    finally:
+        if prev_xet_env is None:
+            os.environ.pop("HF_HUB_DISABLE_XET", None)
+        else:
+            os.environ["HF_HUB_DISABLE_XET"] = prev_xet_env
+        huggingface_hub.constants.HF_HUB_DISABLE_XET = prev_xet_const
+
+    raise RuntimeError(f"Download failed for {model_size}: {last_exc}")
 
 
 class WhisperTranscriber:
@@ -394,7 +434,8 @@ class WhisperTranscriber:
             if wants_cuda and IS_FROZEN and not has_cuda_runtime_dlls():
                 ensure_cuda_runtime_dlls(on_status=on_status, on_progress=on_progress)
 
-            use_cuda = (device == "cuda") or (device == "auto" and cuda_available())
+            cuda_ready = cuda_available() and (not IS_FROZEN or has_cuda_runtime_dlls())
+            use_cuda = (device == "cuda" and cuda_ready) or (device == "auto" and cuda_ready)
             attempts = []
             if use_cuda:
                 ct = compute_type if compute_type != "auto" else "float16"

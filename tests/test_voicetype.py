@@ -24,10 +24,12 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from voicetype import APP_VERSION, GITHUB_REPO  # noqa: E402
 from voicetype.config import APP_DIR, AppConfig  # noqa: E402
 from voicetype.core.audio import _resample_to_16k, _synthesize_tone_wav  # noqa: E402
+from voicetype.core.cuda import _resolve_pypi_wheel_url  # noqa: E402
 from voicetype.core.speech import (  # noqa: E402
     WhisperTranscriber,
     _clean_text,
     _make_hf_progress_tqdm_class,
+    _resolve_or_download_model,
     choose_fallback_language,
     extract_speech_audio,
 )
@@ -491,6 +493,14 @@ class TestUI(unittest.TestCase):
         self.assertEqual(win._bar.value(), 64)
         self.assertEqual(win._pct_lbl.text(), "64%")
         self.assertEqual(win._detail_lbl.text(), "320.0 MB / 500.0 MB")
+        retried = {"count": 0}
+        win.retry_requested.connect(lambda: retried.__setitem__("count", retried["count"] + 1))
+        win.show_error("Network timeout")
+        self.assertFalse(win._retry_btn.isHidden())
+        win._retry_btn.click()
+        self.assertEqual(retried["count"], 1)
+        win.begin_load("Downloading small...", 0, "")
+        self.assertTrue(win._retry_btn.isHidden())
         win.finish_and_close(delay_ms=100)
         self.assertEqual(win._bar.value(), 100)
         win.hide_immediately()
@@ -618,6 +628,62 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         self.assertIsInstance(dirs, list)
         for d in dirs:
             self.assertTrue(d.is_dir())
+
+    def test_cuda_pypi_resolver_falls_back_when_latest_is_linux_only(self) -> None:
+        import json
+
+        fake_payload = {
+            "urls": [
+                {"filename": "nvidia_cublas_cu12-12.9.3.13-py3-none-manylinux_2_27_x86_64.whl", "url": "https://x/linux.whl"},
+            ],
+            "releases": {
+                "12.9.1.4": [
+                    {"filename": "nvidia_cublas_cu12-12.9.1.4-py3-none-win_amd64.whl", "url": "https://x/old_win.whl"},
+                ],
+                "12.9.2.10": [
+                    {"filename": "nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "url": "https://x/new_win.whl"},
+                ],
+                "12.9.3.13": [
+                    {"filename": "nvidia_cublas_cu12-12.9.3.13-py3-none-manylinux_2_27_x86_64.whl", "url": "https://x/linux.whl"},
+                ],
+            },
+        }
+
+        class FakeResp:
+            def read(self):
+                return json.dumps(fake_payload).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with patch("voicetype.core.cuda.urllib.request.urlopen", return_value=FakeResp()):
+            url = _resolve_pypi_wheel_url("nvidia-cublas-cu12")
+        self.assertEqual(url, "https://x/new_win.whl")
+
+    def test_whisper_download_falls_back_to_direct_https_and_mirror(self) -> None:
+        attempts: list[tuple[str | None, str | None]] = []
+
+        def fake_snapshot(repo_id, **kwargs):
+            attempts.append((kwargs.get("endpoint"), os.environ.get("HF_HUB_DISABLE_XET")))
+            if len(attempts) < 3:
+                raise ConnectionError("simulated ISP failure")
+            return r"C:\fake\model_dir"
+
+        with patch("voicetype.core.speech._fw_download_model", side_effect=FileNotFoundError("not cached")):
+            with patch("voicetype.core.speech.huggingface_hub.snapshot_download", side_effect=fake_snapshot):
+                path = _resolve_or_download_model("small", None)
+        self.assertEqual(path, r"C:\fake\model_dir")
+        self.assertEqual(
+            attempts,
+            [
+                (None, None),
+                (None, "1"),
+                ("https://hf-mirror.com", "1"),
+            ],
+        )
 
 
 class TestI18n(unittest.TestCase):

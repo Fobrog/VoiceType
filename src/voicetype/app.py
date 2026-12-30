@@ -99,6 +99,9 @@ class VoiceController(QObject):
         self._tray.apply_scale(self._config.ui_font_scale)
         self._tray.show()
         self._progress_win = ModelProgressWindow(scale_pct=self._config.ui_font_scale)
+        self._progress_win.retry_requested.connect(
+            lambda: self._load_model_async(show_toast=True, skip_warmup=False)
+        )
         self._sync_floating_visibility()
 
         # Wire cross-thread signals
@@ -302,7 +305,7 @@ class VoiceController(QObject):
             )
 
     def _on_model_error(self, err: str) -> None:
-        self._progress_win.hide_immediately()
+        self._progress_win.show_error(err)
         self._set_ui_state("error", t("float_model_error"), flash_ms=4000)
         self._tray.showMessage(
             t("toast_model_err_title", app=APP_NAME),
@@ -352,7 +355,12 @@ class VoiceController(QObject):
         # Allow instant recording even if model was auto-unloaded (parallel wake-up!)
         if not self._transcriber.is_loaded:
             if not self._transcriber.has_loaded_once:
-                self._floating.set_state("loading", t("float_wait_model"))
+                if not self._transcriber.is_loading:
+                    # Previous initial load failed -> retry cleanly instead of hanging forever!
+                    self._load_model_async(show_toast=True, skip_warmup=False)
+                else:
+                    # Still downloading/loading -> show live progress window so user sees exact %
+                    self._progress_win.reveal()
                 return
             # Start reloading model in background WHILE the user speaks!
             if not self._transcriber.is_loading:

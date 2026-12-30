@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QPoint, Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -20,22 +20,29 @@ from voicetype import APP_NAME
 from voicetype.i18n import t
 
 
-def _build_popup_style(scale_pct: int, completed: bool = False) -> str:
+def _build_popup_style(scale_pct: int, completed: bool = False, failed: bool = False) -> str:
     s = max(80, min(150, int(scale_pct or 100))) / 100.0
     base_pt = round(9.2 * s, 1)
     title_pt = round(10.0 * s, 1)
     pct_pt = round(10.5 * s, 1)
     sub_pt = round(8.3 * s, 1)
     bar_h = max(8, int(round(10 * s)))
-    chunk_bg = (
-        "#10B981"
-        if completed
-        else "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #F59E0B, stop:1 #6366F1)"
-    )
+    if failed:
+        chunk_bg = "#EF4444"
+        pct_color = "#F87171"
+        border_col = "#7F1D1D"
+    elif completed:
+        chunk_bg = "#10B981"
+        pct_color = "#34D399"
+        border_col = "#065F46"
+    else:
+        chunk_bg = "qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #F59E0B, stop:1 #6366F1)"
+        pct_color = "#FBBF24"
+        border_col = "#334155"
     return f"""
     QFrame#ProgressCard {{
         background-color: #151928;
-        border: 1px solid #334155;
+        border: 1px solid {border_col};
         border-radius: 12px;
         font-family: 'Segoe UI';
         font-size: {base_pt}pt;
@@ -50,13 +57,25 @@ def _build_popup_style(scale_pct: int, completed: bool = False) -> str:
         font-weight: 700;
     }}
     QLabel#ProgPct {{
-        color: {'#34D399' if completed else '#FBBF24'};
+        color: {pct_color};
         font-size: {pct_pt}pt;
         font-weight: 700;
     }}
     QLabel#ProgDetail {{
         color: #94A3B8;
         font-size: {sub_pt}pt;
+    }}
+    QPushButton#ProgRetryBtn {{
+        background-color: #4F46E5;
+        color: #FFFFFF;
+        border: 1px solid #6366F1;
+        border-radius: 6px;
+        padding: 4px 12px;
+        font-size: {sub_pt}pt;
+        font-weight: 600;
+    }}
+    QPushButton#ProgRetryBtn:hover {{
+        background-color: #4338CA;
     }}
     QPushButton#ProgCloseBtn {{
         background: transparent;
@@ -88,6 +107,8 @@ def _build_popup_style(scale_pct: int, completed: bool = False) -> str:
 class ModelProgressWindow(QWidget):
     """Non-focus-stealing bottom-right progress card for model download and GPU/CPU loading."""
 
+    retry_requested = Signal()
+
     def __init__(self, scale_pct: int = 100) -> None:
         super().__init__(
             None,
@@ -101,6 +122,7 @@ class ModelProgressWindow(QWidget):
 
         self._scale_pct: int = max(80, min(150, int(scale_pct or 100)))
         self._completed: bool = False
+        self._failed: bool = False
         self._dismissed_by_user: bool = False
         self._positioned: bool = False
         self._drag_pos: Optional[QPoint] = None
@@ -149,11 +171,21 @@ class ModelProgressWindow(QWidget):
         self._bar.setTextVisible(False)
         v.addWidget(self._bar)
 
-        # Detail label (downloaded MB / total GB)
+        # Detail label (downloaded MB / total GB or error reason) + Retry button on error
+        bot_row = QHBoxLayout()
+        bot_row.setSpacing(8)
         self._detail_lbl = QLabel("")
         self._detail_lbl.setObjectName("ProgDetail")
+        self._detail_lbl.setWordWrap(True)
         self._detail_lbl.hide()
-        v.addWidget(self._detail_lbl)
+        self._retry_btn = QPushButton(t("btn_retry"))
+        self._retry_btn.setObjectName("ProgRetryBtn")
+        self._retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._retry_btn.clicked.connect(self.retry_requested.emit)
+        self._retry_btn.hide()
+        bot_row.addWidget(self._detail_lbl, 1)
+        bot_row.addWidget(self._retry_btn)
+        v.addLayout(bot_row)
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
@@ -166,12 +198,21 @@ class ModelProgressWindow(QWidget):
         s = self._scale_pct / 100.0
         self.setMinimumWidth(int(round(360 * s)))
         self.setMaximumWidth(int(round(460 * s)))
-        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=self._completed))
+        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=self._completed, failed=self._failed))
         self.adjustSize()
 
     def retranslate_ui(self) -> None:
         self._title_lbl.setText(f"🎙 {t('prog_title', app=APP_NAME)}")
         self._close_btn.setToolTip(t("prog_hide_tip"))
+        self._retry_btn.setText(t("btn_retry"))
+
+    def reveal(self) -> None:
+        """Bring the progress card back into view (e.g. if user dismissed it and tries to record)."""
+        self._dismissed_by_user = False
+        if not self._positioned:
+            self._position_bottom_right()
+        self.show()
+        self.raise_()
 
     def _position_bottom_right(self) -> None:
         screen = QApplication.primaryScreen()
@@ -193,16 +234,40 @@ class ModelProgressWindow(QWidget):
         self._hide_timer.stop()
         self._dismissed_by_user = False
         self._completed = False
+        self._failed = False
+        self._retry_btn.hide()
         self.retranslate_ui()
-        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=False))
+        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=False, failed=False))
         self.update_progress(stage, percent, detail)
         if not self._positioned:
             self._position_bottom_right()
         if not self.isVisible():
             self.show()
 
+    def show_error(self, err_text: str) -> None:
+        self._hide_timer.stop()
+        self._dismissed_by_user = False
+        self._completed = False
+        self._failed = True
+        self.retranslate_ui()
+        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=False, failed=True))
+        self._bar.setRange(0, 100)
+        self._bar.setValue(100)
+        self._stage_lbl.setText(t("float_model_error"))
+        self._pct_lbl.setText("!")
+        self._detail_lbl.setText(err_text[:180])
+        self._detail_lbl.show()
+        self._retry_btn.show()
+        self.adjustSize()
+        if not self._positioned:
+            self._position_bottom_right()
+        self.show()
+        self.raise_()
+
     def update_progress(self, stage: str, percent: int, detail: str = "") -> None:
         self._hide_timer.stop()
+        self._failed = False
+        self._retry_btn.hide()
         self._stage_lbl.setText(stage)
         if percent < 0:
             self._bar.setRange(0, 0)
@@ -232,7 +297,9 @@ class ModelProgressWindow(QWidget):
             self.hide()
             return
         self._completed = True
-        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=True))
+        self._failed = False
+        self._retry_btn.hide()
+        self._card.setStyleSheet(_build_popup_style(self._scale_pct, completed=True, failed=False))
         self._bar.setRange(0, 100)
         self._bar.setValue(100)
         self._stage_lbl.setText(t("prog_ready"))

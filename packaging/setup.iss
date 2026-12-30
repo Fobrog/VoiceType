@@ -7,7 +7,7 @@
 ;  - Silent auto-update relaunch & full clean uninstaller
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "1.4.0"
+#define MyAppVersion "1.4.1"
 #define MyAppPublisher "VoiceType"
 #define MyAppExeName "VoiceType.exe"
 
@@ -334,7 +334,7 @@ begin
 
   if RadioNvidia.Checked then
   begin
-    DeviceVal := 'cuda';
+    DeviceVal := 'auto';
     ModelVal := 'large-v3-turbo';
   end
   else

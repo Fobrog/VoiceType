@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.request
 import zipfile
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from voicetype.config import CUDA_LIBS_DIR
 from voicetype.i18n import t
@@ -108,17 +109,32 @@ def has_cuda_runtime_dlls() -> bool:
     return True
 
 
+def _ver_key(ver: str) -> Tuple[int, ...]:
+    nums = re.findall(r"\d+", ver or "")
+    return tuple(int(n) for n in nums) if nums else (0,)
+
+
 def _resolve_pypi_wheel_url(pkg_name: str) -> str:
+    """Resolve the newest Windows x64 wheel URL from PyPI (scanning older releases if latest is Linux-only)."""
     api_url = f"https://pypi.org/pypi/{pkg_name}/json"
-    req = urllib.request.Request(api_url, headers={"User-Agent": "VoiceType/1.0"})
+    req = urllib.request.Request(api_url, headers={"User-Agent": "VoiceType/1.4"})
     with urllib.request.urlopen(req, timeout=20) as resp:
         data = json.loads(resp.read().decode("utf-8"))
 
-    urls = data.get("urls") or []
-    for item in urls:
+    # 1. Check latest release first
+    for item in data.get("urls") or []:
         fn = str(item.get("filename", "")).lower()
-        if fn.endswith(".whl") and "win_amd64" in fn:
+        if fn.endswith(".whl") and "win_amd64" in fn and not item.get("yanked"):
             return str(item["url"])
+
+    # 2. Fallback: scan all releases newest -> oldest (handles Linux-only point releases like cublas 12.9.3.13)
+    releases = data.get("releases") or {}
+    for ver in sorted(releases.keys(), key=_ver_key, reverse=True):
+        for item in releases.get(ver) or []:
+            fn = str(item.get("filename", "")).lower()
+            if fn.endswith(".whl") and "win_amd64" in fn and not item.get("yanked"):
+                log.info("Using %s %s win_amd64 wheel (latest release has no Windows wheel)", pkg_name, ver)
+                return str(item["url"])
 
     raise RuntimeError(f"Windows wheel not found for {pkg_name} on PyPI")
 

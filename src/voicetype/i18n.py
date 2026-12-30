@@ -284,6 +284,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Decrease font size (Ctrl+-)",
         "tip_font_inc": "Increase font size (Ctrl++)",
         "tip_font_reset": "Reset font size to 100% (Ctrl+0)",
+        "btn_retry": "Retry",
     },
     "ru": {
         "already_running": "{app} уже запущен!\nПроверь значок микрофона в трее (возле часов) или плавающую кнопку на экране.",
@@ -453,6 +454,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Уменьшить шрифт (Ctrl+-)",
         "tip_font_inc": "Увеличить шрифт (Ctrl++)",
         "tip_font_reset": "Сбросить размер до 100% (Ctrl+0)",
+        "btn_retry": "Повторить",
     },
     "uk": {
         "already_running": "{app} уже запущено!\nПеревір значок мікрофона в треї (біля годинника) або плаваючу кнопку на екрані.",
@@ -622,6 +624,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Зменшити шрифт (Ctrl+-)",
         "tip_font_inc": "Збільшити шрифт (Ctrl++)",
         "tip_font_reset": "Скинути масштаб до 100% (Ctrl+0)",
+        "btn_retry": "Повторити",
     },
     "es": {
         "already_running": "¡{app} ya está en ejecución!\nRevisa el icono del micrófono en la bandeja del sistema o el botón flotante.",
@@ -791,6 +794,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Reducir tamaño de fuente (Ctrl+-)",
         "tip_font_inc": "Aumentar tamaño de fuente (Ctrl++)",
         "tip_font_reset": "Restablecer al 100% (Ctrl+0)",
+        "btn_retry": "Reintentar",
     },
     "de": {
         "already_running": "{app} läuft bereits!\nPrüfe das Mikrofon-Symbol im Infobereich oder die schwebende Schaltfläche.",
@@ -960,6 +964,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Schrift verkleinern (Ctrl+-)",
         "tip_font_inc": "Schrift vergrößern (Ctrl++)",
         "tip_font_reset": "Auf 100 % zurücksetzen (Ctrl+0)",
+        "btn_retry": "Erneut versuchen",
     },
     "fr": {
         "already_running": "{app} est déjà lancé !\nVérifiez l'icône du micro dans la barre des tâches ou le bouton flottant.",
@@ -1129,6 +1134,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Réduire la police (Ctrl+-)",
         "tip_font_inc": "Agrandir la police (Ctrl++)",
         "tip_font_reset": "Réinitialiser à 100 % (Ctrl+0)",
+        "btn_retry": "Réessayer",
     },
     "pt": {
         "already_running": "{app} já está em execução!\nVerifique o ícone do microfone na bandeja do sistema ou o botão flutuante.",
@@ -1298,6 +1304,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Diminuir fonte (Ctrl+-)",
         "tip_font_inc": "Aumentar fonte (Ctrl++)",
         "tip_font_reset": "Redefinir para 100% (Ctrl+0)",
+        "btn_retry": "Tentar novamente",
     },
     "zh": {
         "already_running": "{app} 已在运行中！\n请查看系统托盘（时钟附近）的麦克风图标或屏幕上的悬浮按钮。",
@@ -1467,6 +1474,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "缩小字体 (Ctrl+-)",
         "tip_font_inc": "放大字体 (Ctrl++)",
         "tip_font_reset": "重置为 100% (Ctrl+0)",
+        "btn_retry": "重试",
     },
     "ja": {
         "already_running": "{app} はすでに起動しています！\nシステムトレイ（時計の近く）のマイクアイコンまたはフローティングボタンを確認してください。",
@@ -1636,6 +1644,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "文字を小さくする (Ctrl+-)",
         "tip_font_inc": "文字を大きくする (Ctrl++)",
         "tip_font_reset": "100% にリセット (Ctrl+0)",
+        "btn_retry": "再試行",
     },
     "tr": {
         "already_running": "{app} zaten çalışıyor!\nSistem tepsisindeki mikrofon simgesini veya ekrandaki yüzen düğmeyi kontrol edin.",
@@ -1805,6 +1814,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "tip_font_dec": "Yazı tipini küçült (Ctrl+-)",
         "tip_font_inc": "Yazı tipini büyüt (Ctrl++)",
         "tip_font_reset": "Yazı tipini %100 yap (Ctrl+0)",
+        "btn_retry": "Tekrar dene",
     },
 }
 

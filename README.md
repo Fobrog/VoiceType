@@ -1,215 +1,224 @@
-[English](#voicetype--local-offline-voice-typing-for-windows) | [Русский](#voicetype--локальный-голосовой-ввод-в-любое-поле-на-windows) | [Español](#es) | [Deutsch](#de) | [Français](#fr) | [Português](#pt) | [中文](#zh) | [日本語](#ja) | [Українська](#uk) | [Türkçe](#tr) | [Italiano](#it) | [Polski](#pl) | [한국어](#ko)
+<div align="center">
 
-# VoiceType — Local Offline Voice Typing for Windows
+# 🎙️ VoiceType
 
-**VoiceType** is a fast offline voice-typing desktop app that works in any Windows 10/11 input field: browser search bars, Telegram, Discord, games, Word, VS Code, and any other program.
-Speech recognition runs **100% locally** on an **NVIDIA GPU (CUDA)** or regular **CPU** powered by `faster-whisper` — no cloud APIs, no subscriptions, and no voice data ever leaves your PC.
+### Fast, 100% Offline Voice Typing into Any Windows Input Field
+### Быстрый оффлайн-голосовой ввод в любое поле на Windows
 
----
+[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Fobrog/VoiceType/releases/latest)
+[![Release](https://img.shields.io/github/v/release/Fobrog/VoiceType?style=for-the-badge&color=6366F1)](https://github.com/Fobrog/VoiceType/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Fobrog/VoiceType/total?style=for-the-badge&color=10B981)](https://github.com/Fobrog/VoiceType/releases/latest)
+[![Engine](https://img.shields.io/badge/AI-faster--whisper%20(CUDA%20%2F%20CPU)-F59E0B?style=for-the-badge)](https://github.com/Fobrog/VoiceType/releases/latest)
+[![Privacy](https://img.shields.io/badge/Privacy-100%25%20Offline-22C55E?style=for-the-badge)](#)
 
-## Download & Install (Windows 10 / 11 x64)
+<br>
 
-1. Open the **[Releases](https://github.com/Fobrog/VoiceType/releases/latest)** section on the right and download **`VoiceType_Setup.exe`** (~90 MB).
-2. Run the installer:
-   - Choose the installation folder (no administrator rights required by default).
-   - Select **NVIDIA GPU (CUDA)** or **CPU** mode *(the installer automatically detects your GPU and pre-selects the best option)*.
-3. On first launch, the app automatically downloads the required Whisper model right into its own folder (`models\`).
+### ⬇️ [Download VoiceType_Setup.exe (Latest Release)](https://github.com/Fobrog/VoiceType/releases/latest)
 
-> **Windows SmartScreen:** because this free `.exe` does not have a paid Microsoft code-signing certificate, click **"More info" → "Run anyway"** on first launch.
+[🇬🇧 English](#-english) &nbsp;•&nbsp; [🇷🇺 Русский](#-русский) &nbsp;•&nbsp; [🌍 Other Languages](#-other-languages)
 
----
-
-## How to Use
-
-1. Place the text cursor into any input field (chat, search bar, document).
-2. Hold **Right Ctrl** (or click the floating microphone button), speak your phrase, and release — the text is pasted right into the active field.
-3. Open **Settings** by right-clicking the floating button or the microphone icon in the system tray (near the clock).
+</div>
 
 ---
 
-## Key Features
+<a id="-english"></a>
 
-- **Works in any app & keyboard layout:** reliable text insertion that preserves and restores your clipboard (including copied screenshots).
-- **Multilingual UI & 99 speech languages:** interface in **10 languages** (English, Russian, Ukrainian, Spanish, German, French, Portuguese, Chinese, Japanese, Turkish — auto-detected from Windows) and offline Whisper recognition across **99 languages** with 20 popular languages selectable directly in Settings, automatic punctuation, and **Silero VAD** silence filtering.
-- **Unobtrusive floating button:** non-focus-stealing pill with a live voice visualizer, freely draggable, hideable via the hover `×` button, tray icon click, or auto-hidden (**"Only while recording"** mode).
-- **0% idle CPU & automatic VRAM release:** uses zero CPU while idle and automatically frees ~1.6 GB of GPU VRAM after 5 minutes of inactivity for games, waking up seamlessly on your next recording.
-- **Privacy first:** neither your voice nor dictated text is ever sent over the internet or written to log files.
-- **Built-in auto-updates:** automatically checks GitHub for new releases and updates in one click while keeping your settings and downloaded models.
-- **Clean uninstall:** remove everything (including downloaded models and CUDA libraries) via **"Uninstall app..."** in Settings or Windows Apps & Features.
+## 🇬🇧 English
+
+**VoiceType** turns your speech into text right inside **any** Windows app — browser search bars, Telegram, Discord, games, Word, Notion, VS Code, and more. Everything runs **locally on your NVIDIA GPU or CPU** via `faster-whisper`: no cloud APIs, no subscriptions, no internet required after setup, and zero voice data ever leaves your PC.
+
+### ✨ Highlights
+
+| Feature | What it gives you |
+| :--- | :--- |
+| 🌍 **10 UI Languages & 99 Speech Languages** | Interface auto-detects Windows language (EN, RU, UK, ES, DE, FR, PT, ZH, JA, TR) + Whisper recognizes **99 languages** with a configurable **Priority Language** |
+| ⚡ **NVIDIA GPU (CUDA) & CPU Support** | Runs in ~0.4–0.9s on RTX/GTX GPUs or works on any regular CPU without NVIDIA |
+| 🎮 **0% Idle CPU & Smart VRAM Unload** | Zero background CPU load; frees **~1.6 GB VRAM** automatically after 5 min of inactivity for games and wakes up instantly while you speak |
+| 🎛️ **Non-Intrusive Floating Pill** | Live voice equalizer that never steals cursor focus, freely draggable, hideable via `×`, tray click, or **"Only while recording"** mode |
+| 📋 **Clipboard Safe** | Pastes reliably in any keyboard layout and automatically restores your previous clipboard (text & screenshots) |
+| 🔍 **Resizable Settings + Font Zoom** | Resize the Settings window freely and scale UI font from **80% to 150%** (`A−` / `A+` or `Ctrl + Wheel`) |
+| 🔄 **One-Click Auto-Updates & Clean Uninstall** | Checks GitHub Releases automatically, keeps your settings & models, and removes everything cleanly when you uninstall |
+
+---
+
+### 🚀 Quick Start
+
+1. **Download** [**`VoiceType_Setup.exe`**](https://github.com/Fobrog/VoiceType/releases/latest) (~90 MB) from the **Releases** page.
+2. **Run the installer:**
+   - Pick any folder *(no administrator rights needed by default)*.
+   - Confirm **NVIDIA GPU (CUDA)** or **CPU** mode *(auto-detected for your PC)*.
+3. **First launch:** VoiceType shows a live **0–100% progress bar** while downloading the Whisper model (and CUDA runtime if on NVIDIA) directly into its own folder. Once it hits **100%**, you're ready!
+
+> [!NOTE]
+> **Windows SmartScreen:** Because VoiceType is a free open-source app without a paid Microsoft signing certificate, Windows may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**.
+
+---
+
+### 🎙️ How to Use
+
+1. Click into **any text field** (chat, search bar, document, game chat).
+2. **Hold `Right Ctrl`** *(or click the floating microphone pill)* and speak.
+3. **Release** — your text appears immediately with automatic punctuation!
+
+| Action | Control |
+| :--- | :--- |
+| 🎤 **Dictate (Push-to-Talk)** | Hold **`Right Ctrl`** *(or switch to Toggle mode in Settings)* |
+| 🖱️ **Click-to-Talk** | Left-click the floating microphone pill |
+| 🙈 **Hide / Show Pill** | Hover pill → click **`×`**, or **left-click** the tray mic icon |
+| ⚙️ **Open Settings** | **Right-click** the floating pill or tray icon |
+| 🔁 **Re-paste Recent Phrase** | Tray menu → **Recent phrases** |
+| 🔍 **Resize Settings Font** | **`A−` / `100%` / `A+`** buttons, **`Ctrl +` / `Ctrl −` / `Ctrl 0`**, or **`Ctrl + Wheel`** |
+
+> [!TIP]
+> Want messages sent automatically right after speaking? Enable **"Press Enter after pasting"** directly from the tray menu!
+
+---
+
+### 🧠 Whisper Models
+
+You can switch models anytime in **Settings → Speech Recognition (Whisper)**:
+
+| Model | Download Size | Speed | Best For |
+| :--- | :---: | :---: | :--- |
+| **`large-v3-turbo`** *(rec. GPU)* | ~1.5 GB | ⚡⚡⚡ Fast on NVIDIA GPU | Best accuracy across all 99 languages & slang |
+| **`medium`** | ~1.5 GB | ⚡⚡ Medium | High accuracy alternative |
+| **`small`** *(rec. CPU)* | ~500 MB | ⚡⚡⚡ Fast on CPU | Laptops and PCs without NVIDIA GPU |
+| **`base`** | ~150 MB | ⚡⚡⚡⚡ Instant | Ultra-lightweight / older PCs |
+
+---
+
+### ❓ FAQ
+
+<details>
+<summary><b>The first download is taking a few minutes — is that normal?</b></summary>
+
+Yes! On the very first launch, VoiceType downloads the offline AI model (~500 MB on CPU, or ~1.5 GB model + ~1.2 GB CUDA runtime on NVIDIA) once into the app folder. You can watch the live percentage (`0–100%`) in the progress window. Every launch after that is completely offline and takes ~2–4 seconds.
+
+</details>
+
+<details>
+<summary><b>What if Hugging Face is slow or blocked by my ISP?</b></summary>
+
+VoiceType automatically falls back from Hugging Face Xet → direct HTTPS → public `hf-mirror.com` mirror. If a network error still happens, click **Retry** on the progress popup (or press your hotkey to retry).
+
+</details>
+
+<details>
+<summary><b>How do I completely remove VoiceType and all downloaded models?</b></summary>
+
+Open **Settings → Uninstall app...** or uninstall via **Windows Settings → Apps**. The uninstaller removes the app, shortcuts, startup entry, and offers to delete all downloaded Whisper models and CUDA libraries so zero leftover files remain.
+
+</details>
 
 ---
 
 <br>
 
-# VoiceType — локальный голосовой ввод в любое поле на Windows
+<a id="-русский"></a>
 
-**VoiceType** — быстрое оффлайн-приложение для голосового набора текста в любом окне Windows 10/11: поисковой строке браузера, Telegram, Discord, играх, Word, VS Code и любых других программах.
-Распознавание работает **полностью локально** на видеокарте **NVIDIA (CUDA)** или на обычном процессоре (**CPU**) через `faster-whisper` — без облачных API, подписок и передачи голоса на сторонние серверы.
+## 🇷🇺 Русский
 
----
+**VoiceType** позволяет диктовать текст голосом в **любом** окне Windows — поисковой строке браузера, Telegram, Discord, играх, Word, Notion, VS Code и других программах. Распознавание работает **полностью локально на вашей видеокарте NVIDIA или процессоре** через `faster-whisper`: без облачных API, подписок, интернета (после первой загрузки) и без отправки голоса на чужие серверы.
 
-## Скачать и установить (Windows 10 / 11 x64)
+### ✨ Главные возможности
 
-1. Открой раздел **[Releases](https://github.com/Fobrog/VoiceType/releases/latest)** справа и скачай **`VoiceType_Setup.exe`** (~90 МБ).
-2. Запусти установщик:
-   - Выбери папку установки (по умолчанию не требует прав администратора).
-   - Выбери режим **NVIDIA GPU (CUDA)** или **Процессор (CPU)** *(установщик сам определит видеокарту и подставит оптимальный режим)*.
-3. При первом запуске программа автоматически скачает нужную нейросеть Whisper прямо внутрь папки программы (`models\`).
-
-> **Windows SmartScreen:** так как у бесплатного `.exe` нет платной цифровой подписи Microsoft, при первом запуске нажми **«Подробнее» → «Выполнить в любом случае»**.
-
----
-
-## Как пользоваться
-
-1. Поставь курсор в любое текстовое поле (чат, поиск, документ).
-2. Зажми **Правый Ctrl** (или нажми на плавающую кнопку микрофона), произнеси фразу и отпусти — текст сразу вставится в поле ввода.
-3. **Настройки** открываются правым кликом по плавающей кнопке или по значку микрофона в трее (возле часов).
+| Возможность | Что это даёт |
+| :--- | :--- |
+| 🌍 **10 языков интерфейса и 99 языков речи** | Интерфейс сам подстраивается под Windows (RU, EN, UK, ES, DE, FR, PT, ZH, JA, TR), Whisper понимает **99 языков**, а в Настройках можно выбрать отдельный **Приоритетный язык** |
+| ⚡ **Работа на NVIDIA GPU (CUDA) и CPU** | Распознавание за ~0.4–0.9 сек на видеокартах NVIDIA или работа на любом процессоре без видеокарты |
+| 🎮 **0% нагрузки в фоне и экономия VRAM** | В ожидании не грузит процессор; через 5 минут простоя освобождает **~1.6 ГБ видеопамяти** для игр и мгновенно просыпается, пока вы говорите |
+| 🎛️ **Удобная плавающая кнопка** | Живой эквалайзер, не забирает фокус у поля ввода, свободно перетаскивается, скрывается крестиком `×`, кликом по трею или автоматически (**«Только при записи»**) |
+| 📋 **Бережная работа с буфером обмена** | Надёжно вставляет текст в любой раскладке (RU / EN) и возвращает обратно ваш буфер обмена (включая скриншоты) |
+| 🔍 **Удобные Настройки с масштабом шрифта** | Окно Настроек свободно растягивается, а шрифт меняется от **80% до 150%** кнопками `A−` / `A+` или `Ctrl + колесо мыши` |
+| 🔄 **Автообновление и чистое удаление** | Сама проверяет релизы на GitHub, обновляется в один клик с сохранением настроек и моделей, и удаляется полностью без мусора |
 
 ---
 
-## Главные возможности
+### 🚀 Быстрый старт
 
-- **Ввод в любое поле и в любой раскладке:** надёжная вставка текста с сохранением и восстановлением буфера обмена (включая скопированные скриншоты).
-- **Мультиязычный интерфейс и 99 языков речи:** интерфейс на **10 языках** (автоопределение языка Windows или выбор в Настройках) и оффлайн-распознавание **99 языков** через Whisper (20 самых популярных вынесены в список), автоматическая пунктуация и фильтр тишины **Silero VAD**.
-- **Удобное управление кнопкой:** плавающая кнопка с живым эквалайзером не забирает фокус у поля ввода, свободно перетаскивается, скрывается крестиком `×`, кликом по значку в трее или автоматически (**режим «Только при записи»**).
-- **0% нагрузки в фоне и экономия VRAM:** в ожидании программа не нагружает процессор, а через 5 минут простоя автоматически освобождает видеопамять (~1.6 ГБ VRAM) для игр и мгновенно просыпается при следующей записи.
-- **Приватность:** голос и продиктованный текст никогда не отправляются в интернет и не сохраняются в лог-файлах.
-- **Автообновление:** программа автоматически проверяет выход новых версий на GitHub и обновляется в один клик с сохранением настроек и скачанных моделей.
-- **Чистое удаление:** через кнопку **«Удалить приложение...»** в Настройках или через «Установку и удаление программ» Windows (вместе со скачанными моделями).
+1. **Скачайте** [**`VoiceType_Setup.exe`**](https://github.com/Fobrog/VoiceType/releases/latest) (~90 МБ) со страницы **Releases**.
+2. **Запустите установщик:**
+   - Выберите любую папку *(права администратора по умолчанию не нужны)*.
+   - Выберите режим **NVIDIA GPU (CUDA)** или **Процессор (CPU)** *(установщик сам определит видеокарту и подставит лучший вариант)*.
+3. **Первый запуск:** появится аккуратный **прогресс-бар (0–100%)** скачивания нейросети Whisper (и библиотек CUDA для NVIDIA) прямо внутрь папки программы. Как только дойдёт до **100%** — можно диктовать!
+
+> [!NOTE]
+> **Windows SmartScreen:** поскольку у бесплатного `.exe` нет платной цифровой подписи Microsoft, при первом запуске Windows может показать синее окно защиты. Нажмите **«Подробнее» → «Выполнить в любом случае»**.
 
 ---
 
-## More Languages / Другие языки
+### 🎙️ Как пользоваться
 
-<a id="es"></a>
+1. Поставьте курсор в **любое текстовое поле** (чат, поиск, документ, игра).
+2. **Зажмите `Правый Ctrl`** *(или нажмите плавающую кнопку микрофона)* и произнесите фразу.
+3. **Отпустите** — текст сразу вставится с автоматическими знаками препинания!
+
+| Действие | Управление |
+| :--- | :--- |
+| 🎤 **Диктовать (удержание)** | Зажать **`Правый Ctrl`** *(в Настройках можно переключить на режим нажатия)* |
+| 🖱️ **Диктовать мышкой** | Левый клик по плавающей кнопке микрофона |
+| 🙈 **Скрыть / показать кнопку** | Навести на кнопку → нажать **`×`** или **левый клик** по микрофону в трее |
+| ⚙️ **Открыть Настройки** | **Правый клик** по плавающей кнопке или по значку в трее (возле часов) |
+| 🔁 **Вставить прошлую фразу** | Меню в трее → **Последние фразы** |
+| 🔍 **Изменить шрифт Настроек** | Кнопки **`A−` / `100%` / `A+`**, **`Ctrl +` / `Ctrl −` / `Ctrl 0`** или **`Ctrl + колёсико`** |
+
+> [!TIP]
+> Чтобы сообщения в чатах отправлялись сразу после диктовки, включите галочку **«Нажимать Enter после вставки»** прямо в меню трея!
+
+---
+
+### 🧠 Модели Whisper
+
+Модель можно поменять в любой момент в **Настройках → Распознавание речи (Whisper)**:
+
+| Модель | Размер | Скорость | Кому подходит |
+| :--- | :---: | :---: | :--- |
+| **`large-v3-turbo`** *(реком. GPU)* | ~1.5 ГБ | ⚡⚡⚡ Быстро на NVIDIA GPU | Максимальная точность для русского, английского и 99 языков |
+| **`medium`** | ~1.5 ГБ | ⚡⚡ Средне | Альтернатива высокой точности |
+| **`small`** *(реком. CPU)* | ~500 МБ | ⚡⚡⚡ Быстро на CPU | Ноутбуки и ПК без видеокарты NVIDIA |
+| **`base`** | ~150 МБ | ⚡⚡⚡⚡ Мгновенно | Максимально лёгкая для слабых ПК |
+
+---
+
+### ❓ Частые вопросы
+
 <details>
-<summary><b>Español — Dictado por voz local sin conexión para Windows</b></summary>
+<summary><b>Первый запуск качает модель несколько минут — это нормально?</b></summary>
 
-**VoiceType** te permite dictar texto por voz en cualquier campo de Windows 10/11 (navegador, Telegram, Discord, juegos, Word, VS Code). Funciona **100% localmente** con GPU **NVIDIA (CUDA)** o **CPU** mediante `faster-whisper`, sin nube ni suscripciones.
-
-- **Instalación:** descarga **`VoiceType_Setup.exe`** desde [Releases](https://github.com/Fobrog/VoiceType/releases/latest), elige la carpeta y el modo **NVIDIA GPU** o **CPU**. En Windows SmartScreen pulsa *«Más información» → «Ejecutar de todas formas»*.
-- **Uso:** coloca el cursor en cualquier campo de texto, mantén pulsado **Ctrl derecho** (o haz clic en el botón flotante), habla y suelta.
-- **Funciones:** interfaz en 10 idiomas + reconocimiento de 99 idiomas con Whisper, filtro de silencio Silero VAD, 0% de CPU en reposo, liberación automática de VRAM (~1.6 GB tras 5 min), actualizaciones automáticas desde GitHub y desinstalación limpia.
+Да! При самом первом запуске VoiceType один раз скачивает оффлайн-нейросеть (~500 МБ на CPU или ~1.5 ГБ модель + ~1.2 ГБ CUDA на NVIDIA) прямо в папку программы — точные проценты (`0–100%`) видны в окне загрузки. Все последующие запуски работают полностью оффлайн за ~2–4 секунды.
 
 </details>
 
-<a id="de"></a>
 <details>
-<summary><b>Deutsch — Lokale Offline-Spracheingabe für Windows</b></summary>
+<summary><b>Что делать, если провайдер тормозит или блокирует Hugging Face?</b></summary>
 
-**VoiceType** ermöglicht schnelle Offline-Spracheingabe in jedem Textfeld unter Windows 10/11 (Browser, Telegram, Discord, Spiele, Word, VS Code). Die Erkennung läuft **vollständig lokal** auf **NVIDIA GPU (CUDA)** oder **CPU** über `faster-whisper` — ohne Cloud oder Abo.
-
-- **Installation:** lade **`VoiceType_Setup.exe`** unter [Releases](https://github.com/Fobrog/VoiceType/releases/latest) herunter und wähle **NVIDIA GPU** oder **CPU**. Bei Windows SmartScreen klicke auf *„Weitere Informationen“ → „Trotzdem ausführen“*.
-- **Nutzung:** Cursor in ein beliebiges Eingabefeld setzen, **Rechte Strg** gedrückt halten (oder schwebende Taste klicken), sprechen und loslassen.
-- **Funktionen:** Oberfläche in 10 Sprachen + Spracherkennung für 99 Sprachen, Silero-VAD-Stillefilter, 0 % CPU im Leerlauf, automatische VRAM-Freigabe nach 5 Minuten, Auto-Updates über GitHub und saubere Deinstallation.
+VoiceType сам автоматически переключается по цепочке: обычный Hugging Face → прямой HTTPS без Xet → публичное зеркало `hf-mirror.com`. Если интернет всё же прервался, нажмите **«Повторить»** в окне загрузки (или просто нажмите клавишу записи).
 
 </details>
 
-<a id="fr"></a>
 <details>
-<summary><b>Français — Dictée vocale locale hors ligne pour Windows</b></summary>
+<summary><b>Как полностью удалить программу вместе со скачанными моделями?</b></summary>
 
-**VoiceType** permet de dicter du texte dans n'importe quel champ Windows 10/11 (navigateur, Telegram, Discord, jeux, Word, VS Code). La reconnaissance fonctionne **100 % localement** sur **GPU NVIDIA (CUDA)** ou **CPU** avec `faster-whisper`, sans cloud ni abonnement.
-
-- **Installation :** téléchargez **`VoiceType_Setup.exe`** dans [Releases](https://github.com/Fobrog/VoiceType/releases/latest) et choisissez **NVIDIA GPU** ou **CPU**. Sur Windows SmartScreen, cliquez sur *« Informations complémentaires » → « Exécuter quand même »*.
-- **Utilisation :** placez le curseur dans un champ de texte, maintenez **Ctrl droit** (ou cliquez sur le bouton flottant), parlez puis relâchez.
-- **Fonctionnalités :** interface en 10 langues + reconnaissance vocale en 99 langues, filtre de silence Silero VAD, 0 % CPU au repos, libération automatique de la VRAM après 5 min, mises à jour automatiques GitHub et désinstallation propre.
+Нажмите **Настройки → Удалить приложение...** или удалите через стандартную **«Установку и удаление программ» Windows**. Деинсталлятор удалит программу, ярлыки, автозапуск и предложит удалить скачанные модели Whisper и библиотеки CUDA — на диске не останется лишних файлов.
 
 </details>
 
-<a id="pt"></a>
+---
+
+<a id="-other-languages"></a>
+
 <details>
-<summary><b>Português — Digitação por voz local offline para Windows</b></summary>
+<summary><b>🌍 Other Languages — Español • Deutsch • Français • Português • 中文 • 日本語 • Українська • Türkçe</b></summary>
 
-**VoiceType** é um aplicativo rápido de digitação por voz offline para qualquer campo do Windows 10/11 (navegador, Telegram, Discord, jogos, Word, VS Code). Roda **100% localmente** em **GPU NVIDIA (CUDA)** ou **CPU** com `faster-whisper`, sem nuvem e sem assinaturas.
-
-- **Instalação:** baixe **`VoiceType_Setup.exe`** em [Releases](https://github.com/Fobrog/VoiceType/releases/latest) e selecione **NVIDIA GPU** ou **CPU**. No Windows SmartScreen clique em *«Mais informações» → «Executar assim mesmo»*.
-- **Como usar:** coloque o cursor em qualquer campo de texto, segure **Ctrl direito** (ou clique no botão flutuante), fale e solte.
-- **Recursos:** interface em 10 idiomas + reconhecimento de 99 idiomas com Whisper, filtro de silêncio Silero VAD, 0% de CPU ocioso, liberação automática de VRAM após 5 minutos, atualizações automáticas via GitHub e desinstalação limpa.
-
-</details>
-
-<a id="zh"></a>
-<details>
-<summary><b>中文 (简体) — Windows 本地离线语音输入工具</b></summary>
-
-**VoiceType** 是一款快速的 Windows 10/11 本地离线语音输入软件，可在浏览器搜索栏、Telegram、Discord、游戏、Word、VS Code 等任意输入框中语音打字。基于 `faster-whisper` 在 **NVIDIA 显卡 (CUDA)** 或普通 **CPU** 上**完全本地运行**，无需云端 API，无订阅费用，语音绝不上传服务器。
-
-- **下载与安装：** 前往 [Releases](https://github.com/Fobrog/VoiceType/releases/latest) 下载 **`VoiceType_Setup.exe`**（约 90 MB），选择安装目录及 **NVIDIA GPU** 或 **CPU** 模式。若出现 Windows SmartScreen 提示，点击「更多信息」→「仍要运行」。
-- **使用方法：** 将光标放入任意输入框，按住 **右 Ctrl**（或点击屏幕悬浮麦克风按钮）说话，松开即自动粘贴文字。
-- **核心特性：** 支持 10 种界面语言（自动跟随 Windows）及 99 种 Whisper 识别语言、Silero VAD 静音过滤、后台 0% CPU 占用、空闲 5 分钟自动释放显存 (~1.6 GB VRAM)、GitHub 一键自动更新与彻底卸载。
-
-</details>
-
-<a id="ja"></a>
-<details>
-<summary><b>日本語 — Windows 向けローカル・オフライン音声入力アプリ</b></summary>
-
-**VoiceType** は、ブラウザ、Telegram、Discord、ゲーム、Word、VS Code など Windows 10/11 のあらゆる入力欄で使える高速オフライン音声入力アプリです。`faster-whisper` により **NVIDIA GPU (CUDA)** または **CPU** で**完全ローカル動作**し、音声データが外部サーバーに送信されることはありません。
-
-- **インストール：** [Releases](https://github.com/Fobrog/VoiceType/releases/latest) から **`VoiceType_Setup.exe`** をダウンロードし、**NVIDIA GPU** または **CPU** を選択してインストールします。SmartScreen が表示された場合は「詳細情報」→「実行」をクリックしてください。
-- **使い方：** 入力欄にカーソルを置き、**右 Ctrl** を押したまま（またはフローティングボタンをクリックして）話し、離すとテキストが自動入力されます。
-- **主な機能：** 10 言語の UI（Windows 言語を自動検出）＋ 99 言語の音声認識、Silero VAD 無音フィルタ、待機時 CPU 負荷 0%、5 分無操作で VRAM 自動解放、GitHub 自動アップデート、完全アンインストール対応。
-
-</details>
-
-<a id="uk"></a>
-<details>
-<summary><b>Українська — локальне офлайн голосове введення для Windows</b></summary>
-
-**VoiceType** — швидкий офлайн-додаток для голосового набору тексту в будь-якому полі Windows 10/11 (браузер, Telegram, Discord, ігри, Word, VS Code). Розпізнавання працює **повністю локально** на відеокарті **NVIDIA (CUDA)** або **CPU** через `faster-whisper` без хмарних сервісів і підписок.
-
-- **Встановлення:** завантаж **`VoiceType_Setup.exe`** у розділі [Releases](https://github.com/Fobrog/VoiceType/releases/latest), обери папку та режим **NVIDIA GPU** або **CPU**. У Windows SmartScreen натисни *«Докладніше» → «Виконати в будь-якому разі»*.
-- **Як користуватися:** постав курсор у будь-яке текстове поле, затисни **Правий Ctrl** (або натисни плаваючу кнопку мікрофона), промов фразу й відпусти.
-- **Можливості:** інтерфейс 10 мовами (автовизначення Windows) + розпізнавання 99 мов Whisper, фільтр тиші Silero VAD, 0% навантаження CPU у фоні, автозвільнення VRAM через 5 хв, автооновлення з GitHub і повне видалення.
-
-</details>
-
-<a id="tr"></a>
-<details>
-<summary><b>Türkçe — Windows için Yerel Çevrimdışı Sesle Yazma</b></summary>
-
-**VoiceType**, Windows 10/11 üzerindeki herhangi bir metin alanında (tarayıcı, Telegram, Discord, oyunlar, Word, VS Code) hızlı çevrimdışı sesle yazma sağlar. `faster-whisper` ile **NVIDIA GPU (CUDA)** veya **CPU** üzerinde **%100 yerel** çalışır; bulut API veya abonelik gerekmez.
-
-- **Kurulum:** [Releases](https://github.com/Fobrog/VoiceType/releases/latest) sayfasından **`VoiceType_Setup.exe`** dosyasını indirin, **NVIDIA GPU** veya **CPU** modunu seçin. Windows SmartScreen uyarısında *«Ek bilgi» → «Yine de çalıştır»* seçeneğine tıklayın.
-- **Kullanım:** İmleci herhangi bir metin kutusuna getirin, **Sağ Ctrl** tuşuna basılı tutarak (veya yüzen düğmeye tıklayarak) konuşun ve bırakın.
-- **Özellikler:** 10 arayüz dili + 99 Whisper konuşma dili desteği, Silero VAD sessizlik filtresi, boşta %0 CPU kullanımı, 5 dakika sonra otomatik VRAM boşaltma, GitHub otomatik güncelleme ve temiz kaldırma.
-
-</details>
-
-<a id="it"></a>
-<details>
-<summary><b>Italiano — Dettatura vocale locale offline per Windows</b></summary>
-
-**VoiceType** è un'app offline veloce per dettare testo in qualsiasi campo di Windows 10/11 (browser, Telegram, Discord, giochi, Word, VS Code). Funziona **100% in locale** su **GPU NVIDIA (CUDA)** o **CPU** tramite `faster-whisper`, senza cloud né abbonamenti.
-
-- **Installazione:** scarica **`VoiceType_Setup.exe`** da [Releases](https://github.com/Fobrog/VoiceType/releases/latest) e scegli **NVIDIA GPU** o **CPU**. Su Windows SmartScreen clicca *«Ulteriori informazioni» → «Esegui comunque»*.
-- **Utilizzo:** posiziona il cursore in un campo di testo, tieni premuto **Ctrl destro** (o clicca il pulsante fluttuante), parla e rilascia.
-- **Funzionalità:** riconoscimento in 99 lingue con Whisper (incluso Italiano), filtro silenzio Silero VAD, 0% CPU in standby, rilascio automatico VRAM dopo 5 minuti, aggiornamenti automatici GitHub e disinstallazione pulita.
-
-</details>
-
-<a id="pl"></a>
-<details>
-<summary><b>Polski — Lokalne dyktowanie głosowe offline dla Windows</b></summary>
-
-**VoiceType** to szybka aplikacja offline do dyktowania tekstu w dowolnym polu Windows 10/11 (przeglądarka, Telegram, Discord, gry, Word, VS Code). Działa **w 100% lokalnie** na karcie **NVIDIA (CUDA)** lub procesorze **CPU** przez `faster-whisper` — bez chmury i abonamentów.
-
-- **Instalacja:** pobierz **`VoiceType_Setup.exe`** z [Releases](https://github.com/Fobrog/VoiceType/releases/latest) i wybierz **NVIDIA GPU** lub **CPU**. W Windows SmartScreen kliknij *„Więcej informacji” → „Uruchom mimo to”*.
-- **Używanie:** ustaw kursor w dowolnym polu tekstowym, przytrzymaj **Prawy Ctrl** (lub kliknij pływający przycisk), mów i puść.
-- **Funkcje:** rozpoznawanie 99 języków w Whisper (w tym Polski), filtr ciszy Silero VAD, 0% obciążenia CPU w tle, automatyczne zwalnianie VRAM po 5 minutach, autoaktualizacje z GitHub i czyste odinstalowanie.
-
-</details>
-
-<a id="ko"></a>
-<details>
-<summary><b>한국어 — Windows용 로컬 오프라인 음성 입력 앱</b></summary>
-
-**VoiceType**은 브라우저, Telegram, Discord, 게임, Word, VS Code 등 Windows 10/11의 모든 입력창에서 사용할 수 있는 빠른 오프라인 음성 입력 앱입니다. `faster-whisper`를 통해 **NVIDIA GPU (CUDA)** 또는 **CPU**에서 **100% 로컬**로 동작하며 음성이 외부 서버로 전송되지 않습니다.
-
-- **설치:** [Releases](https://github.com/Fobrog/VoiceType/releases/latest)에서 **`VoiceType_Setup.exe`**를 다운로드하고 **NVIDIA GPU** 또는 **CPU** 모드를 선택하세요. Windows SmartScreen이 표시되면 *「추가 정보」 → 「실행」*을 클릭하세요.
-- **사용법:** 입력창에 커서를 두고 **오른쪽 Ctrl**을 누른 채(또는 플로팅 버튼 클릭) 말한 뒤 떼면 텍스트가 바로 입력됩니다.
-- **주요 기능:** Whisper 99개 언어(한국어 포함) 인식, Silero VAD 무음 필터, 대기 시 CPU 0% 점유, 5분 유휴 시 VRAM 자동 해제, GitHub 자동 업데이트 및 깔끔한 제거 지원.
+| Language | Quick Summary |
+| :--- | :--- |
+| 🇪🇸 **Español** | Dictado por voz 100% local para Windows 10/11 (NVIDIA GPU o CPU). Descarga [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest), mantén pulsado **Ctrl derecho** en cualquier campo y habla. Interfaz en 10 idiomas y 99 idiomas con Whisper. |
+| 🇩🇪 **Deutsch** | 100 % lokale Offline-Spracheingabe für Windows 10/11 (NVIDIA GPU oder CPU). [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest) herunterladen, **Rechte Strg** gedrückt halten und sprechen. 10 Oberflächen- & 99 Erkennungssprachen. |
+| 🇫🇷 **Français** | Dictée vocale 100 % locale hors ligne pour Windows 10/11 (GPU NVIDIA ou CPU). Téléchargez [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest), maintenez **Ctrl droit** dans n'importe quel champ et parlez. 10 langues d'interface, 99 langues Whisper. |
+| 🇧🇷 **Português** | Digitação por voz 100% offline para Windows 10/11 (GPU NVIDIA ou CPU). Baixe [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest), segure **Ctrl direito** em qualquer campo e fale. 10 idiomas na interface e 99 idiomas no Whisper. |
+| 🇨🇳 **中文** | 适用于 Windows 10/11 的 100% 本地离线语音输入工具（支持 NVIDIA GPU 与 CPU）。下载 [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest)，在任意输入框按住 **右 Ctrl** 说话即可。支持 10 种界面语言与 99 种 Whisper 语音识别。 |
+| 🇯🇵 **日本語** | Windows 10/11 向けの完全ローカル音声入力アプリ（NVIDIA GPU・CPU 対応）。[`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest) をインストールし、任意の入力欄で **右 Ctrl** を押しながら話すだけ。10 言語 UI・99 言語認識対応。 |
+| 🇺🇦 **Українська** | 100% локальне офлайн голосове введення для Windows 10/11 (NVIDIA GPU або CPU). Завантаж [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest), затисни **Правий Ctrl** у будь-якому полі та говори. 10 мов інтерфейсу та 99 мов Whisper. |
+| 🇹🇷 **Türkçe** | Windows 10/11 için %100 yerel çevrimdışı sesle yazma (NVIDIA GPU veya CPU). [`VoiceType_Setup.exe`](https://github.com/Fobrog/VoiceType/releases/latest) dosyasını kurun, herhangi bir metin alanında **Sağ Ctrl** tuşuna basılı tutup konuşun. 10 arayüz ve 99 Whisper dili. |
 
 </details>
