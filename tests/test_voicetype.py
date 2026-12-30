@@ -27,6 +27,7 @@ from voicetype.core.audio import _resample_to_16k, _synthesize_tone_wav  # noqa:
 from voicetype.core.speech import (  # noqa: E402
     WhisperTranscriber,
     _clean_text,
+    _make_hf_progress_tqdm_class,
     choose_fallback_language,
     extract_speech_audio,
 )
@@ -56,7 +57,14 @@ from voicetype.system.updater import (  # noqa: E402
     is_newer_version,
 )
 from voicetype.ui.floating_button import FloatingMicButton  # noqa: E402
-from voicetype.ui.settings_dialog import SettingsDialog  # noqa: E402
+from voicetype.ui.progress_window import ModelProgressWindow  # noqa: E402
+from voicetype.ui.settings_dialog import (  # noqa: E402
+    MAX_FONT_SCALE,
+    MIN_FONT_SCALE,
+    SettingsDialog,
+    build_dark_style,
+    clamp_font_scale,
+)
 from voicetype.ui.tray import VoiceTray  # noqa: E402
 
 _QT_APP = QApplication.instance() or QApplication(sys.argv)
@@ -75,6 +83,9 @@ class TestConfig(unittest.TestCase):
                 trigger_mode="toggle",
                 language="ru_en",
                 priority_language="es",
+                ui_font_scale=120,
+                settings_width=700,
+                settings_height=820,
                 idle_unload_minutes=10,
                 auto_enter=True,
             )
@@ -89,6 +100,9 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.trigger_mode, "toggle")
             self.assertEqual(loaded.language, "ru_en")
             self.assertEqual(loaded.priority_language, "es")
+            self.assertEqual(loaded.ui_font_scale, 120)
+            self.assertEqual(loaded.settings_width, 700)
+            self.assertEqual(loaded.settings_height, 820)
             self.assertEqual(loaded.idle_unload_minutes, 10)
             self.assertTrue(loaded.auto_enter)
 
@@ -420,9 +434,77 @@ class TestUI(unittest.TestCase):
         tray.set_unload_enabled(False)
         tray.set_unload_enabled(True)
         tray.update_history(["Первая фраза", "Вторая фраза"])
+        tray.apply_scale(120)
         dlg.deleteLater()
         tray.hide()
         tray.deleteLater()
+        _QT_APP.processEvents()
+
+    def test_settings_font_scaling_and_resize(self) -> None:
+        self.assertEqual(clamp_font_scale(50), MIN_FONT_SCALE)
+        self.assertEqual(clamp_font_scale(250), MAX_FONT_SCALE)
+        self.assertIn("11.4pt", build_dark_style(120))
+
+        dlg = SettingsDialog(AppConfig(ui_font_scale=100, settings_width=640, settings_height=700), "GPU")
+        self.assertEqual(dlg._font_scale, 100)
+        self.assertEqual(dlg._zoom_reset_btn.text(), "100%")
+
+        dlg.change_font_scale(20)
+        self.assertEqual(dlg._font_scale, 120)
+        self.assertEqual(dlg._zoom_reset_btn.text(), "120%")
+
+        dlg.set_font_scale(MAX_FONT_SCALE)
+        self.assertFalse(dlg._zoom_in_btn.isEnabled())
+        self.assertTrue(dlg._zoom_out_btn.isEnabled())
+
+        dlg.set_font_scale(MIN_FONT_SCALE)
+        self.assertFalse(dlg._zoom_out_btn.isEnabled())
+        self.assertTrue(dlg._zoom_in_btn.isEnabled())
+
+        dlg.close()
+        dlg.deleteLater()
+        _QT_APP.processEvents()
+
+    def test_model_progress_window_and_hf_tqdm_hook(self) -> None:
+        events: list[tuple[str, int, str]] = []
+        tqdm_cls = _make_hf_progress_tqdm_class(
+            "Downloading small...",
+            lambda stg, pct, det: events.append((stg, pct, det)),
+        )
+        # Ensure iterable usage (huggingface_hub thread_map) still works cleanly
+        self.assertEqual(list(tqdm_cls([1, 2, 3], desc="Fetching 3 files")), [1, 2, 3])
+        # Simulate huggingface_hub _AggregatedTqdm dynamic total=0 -> total+=size
+        bar = tqdm_cls(total=0, initial=0, unit="B", desc="Reconstructing (incomplete total...)")
+        bar.total += 100 * 1024 * 1024
+        bar.refresh()
+        bar.update(25 * 1024 * 1024)
+        bar.update(50 * 1024 * 1024)
+        bar.close()
+        pcts = [e[1] for e in events]
+        self.assertIn(25, pcts)
+        self.assertIn(75, pcts)
+        self.assertTrue(any("/" in e[2] for e in events))
+
+        win = ModelProgressWindow(scale_pct=110)
+        win.begin_load("Downloading small...", 0, "")
+        win.update_progress("Downloading small...", 64, "320.0 MB / 500.0 MB")
+        self.assertEqual(win._bar.value(), 64)
+        self.assertEqual(win._pct_lbl.text(), "64%")
+        self.assertEqual(win._detail_lbl.text(), "320.0 MB / 500.0 MB")
+        win.finish_and_close(delay_ms=100)
+        self.assertEqual(win._bar.value(), 100)
+        win.hide_immediately()
+        win.close()
+        win.deleteLater()
+
+        btn = FloatingMicButton("Right Ctrl")
+        btn.set_state(FloatingMicButton.STATE_LOADING, "Loading 64%")
+        btn.set_load_progress(64, "Downloading 64%")
+        self.assertEqual(btn._load_progress, 64)
+        btn.set_state(FloatingMicButton.STATE_IDLE)
+        self.assertIsNone(btn._load_progress)
+        btn.close()
+        btn.deleteLater()
         _QT_APP.processEvents()
 
 

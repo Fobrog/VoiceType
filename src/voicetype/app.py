@@ -23,6 +23,7 @@ from voicetype.system.text_input import (
 )
 from voicetype.core.speech import WhisperTranscriber
 from voicetype.ui.floating_button import FloatingMicButton
+from voicetype.ui.progress_window import ModelProgressWindow
 from voicetype.ui.settings_dialog import SettingsDialog
 from voicetype.ui.tray import VoiceTray
 from voicetype.system.uninstall import delete_whisper_models, format_size, schedule_self_uninstall
@@ -41,6 +42,7 @@ class VoiceController(QObject):
     _sig_toggle_recording = Signal()
     _sig_audio_level = Signal(float)
     _sig_model_status = Signal(str)
+    _sig_model_progress = Signal(str, int, str)  # (stage, percent, detail)
     _sig_model_ready = Signal(str, bool)  # (backend_label, show_toast)
     _sig_model_error = Signal(str)
     _sig_transcription_status = Signal(str)
@@ -94,7 +96,9 @@ class VoiceController(QObject):
             on_quit=self.shutdown,
             parent=self,
         )
+        self._tray.apply_scale(self._config.ui_font_scale)
         self._tray.show()
+        self._progress_win = ModelProgressWindow(scale_pct=self._config.ui_font_scale)
         self._sync_floating_visibility()
 
         # Wire cross-thread signals
@@ -104,6 +108,7 @@ class VoiceController(QObject):
         self._sig_toggle_recording.connect(self.toggle_recording)
         self._sig_audio_level.connect(self._floating.set_audio_level)
         self._sig_model_status.connect(self._on_model_status)
+        self._sig_model_progress.connect(self._on_model_progress)
         self._sig_model_ready.connect(self._on_model_ready)
         self._sig_model_error.connect(self._on_model_error)
         self._sig_transcription_status.connect(self._on_transcription_status)
@@ -148,6 +153,10 @@ class VoiceController(QObject):
 
     def _own_hwnds(self) -> tuple[int, ...]:
         hwnds = [int(self._floating.winId())]
+        try:
+            hwnds.append(int(self._progress_win.winId()))
+        except Exception:
+            pass
         if self._settings_dialog is not None:
             try:
                 hwnds.append(int(self._settings_dialog.winId()))
@@ -211,6 +220,8 @@ class VoiceController(QObject):
     def _load_model_async(self, *, show_toast: bool = False, skip_warmup: bool = False, silent_ui: bool = False) -> None:
         if not silent_ui:
             self._set_ui_state("loading", t("float_loading_ai"))
+            self._floating.set_load_progress(0, t("float_loading_pct", pct=0))
+            self._progress_win.begin_load(t("float_loading_ai"), 0, "")
 
         model_size = self._config.model_size
         device = self._config.device
@@ -223,6 +234,11 @@ class VoiceController(QObject):
                     device=device,
                     compute_type=compute_type,
                     on_status=(None if silent_ui else (lambda s: self._sig_model_status.emit(s))),
+                    on_progress=(
+                        None
+                        if silent_ui
+                        else (lambda stg, pct, det: self._sig_model_progress.emit(stg, pct, det))
+                    ),
                     skip_warmup=skip_warmup,
                 )
                 self._sig_model_ready.emit(backend, show_toast)
@@ -243,9 +259,31 @@ class VoiceController(QObject):
             short = msg
         self._set_ui_state("loading", short)
 
+    def _on_model_progress(self, stage: str, percent: int, detail: str) -> None:
+        self._progress_win.update_progress(stage, percent, detail)
+        if self._recorder.is_recording or self._transcribing:
+            return
+        if percent >= 0:
+            if "CUDA" in stage:
+                pill_text = f"CUDA {percent}%"
+            elif detail:
+                pill_text = t("float_downloading", pct=percent)
+            else:
+                pill_text = t("float_loading_pct", pct=percent)
+            status_line = f"{stage} ({percent}%)"
+        else:
+            pill_text = stage
+            status_line = stage
+        self._state = "loading"
+        self._floating.set_state("loading", pill_text)
+        self._floating.set_load_progress(percent, pill_text)
+        self._sync_floating_visibility()
+        self._tray.set_state("loading", f"{APP_NAME} — {status_line}", status_line)
+
     def _on_model_ready(self, backend: str, show_toast: bool) -> None:
         log.info("Whisper ready: %s", backend)
         self._last_activity = time.monotonic()
+        self._progress_win.finish_and_close(delay_ms=750)
         if not self._idle_timer.isActive():
             self._idle_timer.start()
         if not self._recorder.is_recording and not self._transcribing:
@@ -264,6 +302,7 @@ class VoiceController(QObject):
             )
 
     def _on_model_error(self, err: str) -> None:
+        self._progress_win.hide_immediately()
         self._set_ui_state("error", t("float_model_error"), flash_ms=4000)
         self._tray.showMessage(
             t("toast_model_err_title", app=APP_NAME),
@@ -673,6 +712,9 @@ class VoiceController(QObject):
 
         set_language(new_cfg.ui_language)
         self._tray.retranslate_ui()
+        self._tray.apply_scale(new_cfg.ui_font_scale)
+        self._progress_win.retranslate_ui()
+        self._progress_win.apply_scale(new_cfg.ui_font_scale)
         self._hotkeys.update(new_cfg.hotkey, new_cfg.trigger_mode)
         self._floating.set_hotkey_label(format_hotkey(new_cfg.hotkey))
         self._floating.update()
@@ -705,6 +747,7 @@ class VoiceController(QObject):
         self._idle_timer.stop()
         self._hotkeys.stop()
         self._recorder.cancel()
+        self._progress_win.close()
         self._tray.hide()
         self._floating.close()
         self._app.quit()

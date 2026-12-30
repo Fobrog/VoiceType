@@ -92,6 +92,7 @@ class FloatingMicButton(QWidget):
         self._state: str = self.STATE_LOADING
         self._hotkey_label: str = hotkey_label or t("key_ctrl_r")
         self._status_text: str = t("float_loading")
+        self._load_progress: Optional[int] = None
         self._level: float = 0.0
         self._smooth_level: float = 0.0
         self._bars: list[float] = [0.15, 0.25, 0.35, 0.25, 0.15]
@@ -177,6 +178,16 @@ class FloatingMicButton(QWidget):
     def set_audio_level(self, level: float) -> None:
         self._level = max(0.0, min(1.0, float(level)))
 
+    def set_load_progress(self, percent: Optional[int], message: Optional[str] = None) -> None:
+        if percent is None or percent < 0:
+            self._load_progress = None
+        else:
+            self._load_progress = max(0, min(100, int(percent)))
+        if message is not None:
+            self._status_text = message
+        if self._state == self.STATE_LOADING:
+            self.update()
+
     def set_state(self, state: str, message: str = "", flash_ms: int = 0) -> None:
         self._flash_timer.stop()
         self._state = state
@@ -185,6 +196,8 @@ class FloatingMicButton(QWidget):
             self._rec_start_time = time.monotonic()
         elif state != self.STATE_RECORDING:
             self._level = 0.0
+        if state != self.STATE_LOADING:
+            self._load_progress = None
         if flash_ms > 0:
             self._flash_timer.start(flash_ms)
         self._sync_anim_timer()
@@ -383,7 +396,7 @@ class FloatingMicButton(QWidget):
         elif self._state == self.STATE_TRANSCRIBING:
             self._draw_spinner_text(painter, content_rect, self._status_text or t("float_transcribing"))
         elif self._state == self.STATE_LOADING:
-            self._draw_spinner_text(painter, content_rect, self._status_text or t("float_loading"))
+            self._draw_loading_progress(painter, content_rect)
         elif self._state == self.STATE_DONE:
             self._draw_label(painter, content_rect, self._status_text or t("float_done"), QColor(167, 243, 208))
         elif self._state == self.STATE_ERROR:
@@ -486,6 +499,33 @@ class FloatingMicButton(QWidget):
         painter.setPen(QColor(254, 226, 226))
         timer_rect = QRectF(start_x + 5 * (bar_w + gap) + 6, area.top(), area.width() - 48, area.height())
         painter.drawText(timer_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, timer_text)
+
+    def _draw_loading_progress(self, painter: QPainter, area: QRectF) -> None:
+        text_rect = QRectF(area.left(), area.top() + 5.0, area.width(), 22.0)
+        bar_rect = QRectF(area.left(), area.bottom() - 13.0, area.width() - 2.0, 4.5)
+
+        if self._load_progress is not None:
+            label = self._status_text or t("float_loading_pct", pct=self._load_progress)
+            self._draw_label(painter, text_rect, label, QColor(241, 245, 249))
+        else:
+            self._draw_spinner_text(painter, text_rect, self._status_text or t("float_loading"))
+
+        # Track
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 36))
+        painter.drawRoundedRect(bar_rect, 2.2, 2.2)
+
+        # Fill
+        painter.setBrush(QColor(251, 191, 36))
+        if self._load_progress is not None:
+            fill_w = max(4.0 if self._load_progress > 0 else 0.0, bar_rect.width() * (self._load_progress / 100.0))
+            if fill_w > 0:
+                painter.drawRoundedRect(QRectF(bar_rect.left(), bar_rect.top(), fill_w, bar_rect.height()), 2.2, 2.2)
+        else:
+            # Smooth indeterminate sliding indicator
+            seg_w = bar_rect.width() * 0.34
+            pos = (0.5 + 0.5 * math.sin(self._phase * 0.9)) * (bar_rect.width() - seg_w)
+            painter.drawRoundedRect(QRectF(bar_rect.left() + pos, bar_rect.top(), seg_w, bar_rect.height()), 2.2, 2.2)
 
     def _draw_spinner_text(self, painter: QPainter, area: QRectF, text: str) -> None:
         dots = "." * (int(self._phase / 1.5) % 4)

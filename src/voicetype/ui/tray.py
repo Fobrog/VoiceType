@@ -89,31 +89,8 @@ class VoiceTray(QSystemTrayIcon):
         self.setToolTip(t("tray_loading_tooltip", app=APP_NAME))
 
         self._menu = QMenu()
-        self._menu.setStyleSheet(
-            """
-            QMenu {
-                background-color: #161925;
-                color: #F1F5F9;
-                border: 1px solid #334155;
-                border-radius: 8px;
-                padding: 6px;
-                font-family: 'Segoe UI';
-                font-size: 9pt;
-            }
-            QMenu::item {
-                padding: 7px 18px;
-                border-radius: 5px;
-            }
-            QMenu::item:selected {
-                background-color: #312E81;
-            }
-            QMenu::separator {
-                height: 1px;
-                background: #273043;
-                margin: 5px 8px;
-            }
-            """
-        )
+        self._menu_scale: int = 100
+        self._apply_menu_style(100)
 
         self._status_action = QAction(t("tray_loading_status"), self._menu)
         self._status_action.setEnabled(False)
@@ -174,6 +151,47 @@ class VoiceTray(QSystemTrayIcon):
 
         self.setContextMenu(self._menu)
         self.activated.connect(self._on_activated)
+
+    def _build_menu_css(self, scale_pct: int) -> str:
+        s = max(80, min(150, int(scale_pct or 100))) / 100.0
+        pt = round(9.0 * s, 1)
+        pad_v = max(5, int(round(7 * s)))
+        pad_h = max(14, int(round(18 * s)))
+        return f"""
+            QMenu {{
+                background-color: #161925;
+                color: #F1F5F9;
+                border: 1px solid #334155;
+                border-radius: 8px;
+                padding: 6px;
+                font-family: 'Segoe UI';
+                font-size: {pt}pt;
+            }}
+            QMenu::item {{
+                padding: {pad_v}px {pad_h}px;
+                border-radius: 5px;
+            }}
+            QMenu::item:selected {{
+                background-color: #312E81;
+            }}
+            QMenu::separator {{
+                height: 1px;
+                background: #273043;
+                margin: 5px 8px;
+            }}
+        """
+
+    def _apply_menu_style(self, scale_pct: int) -> None:
+        self._menu_scale = max(80, min(150, int(scale_pct or 100)))
+        css = self._build_menu_css(self._menu_scale)
+        self._menu.setStyleSheet(css)
+        if hasattr(self, "_vis_menu"):
+            self._vis_menu.setStyleSheet(css)
+        if hasattr(self, "_history_menu"):
+            self._history_menu.setStyleSheet(css)
+
+    def apply_scale(self, scale_pct: int) -> None:
+        self._apply_menu_style(scale_pct)
 
     def retranslate_ui(self) -> None:
         """Refresh all tray menu labels immediately after a UI language change."""

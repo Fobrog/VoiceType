@@ -20,17 +20,21 @@ from voicetype.core.cuda import (
     register_cuda_dlls,
 )
 from voicetype.i18n import resolve_priority_language, t
+from voicetype.system.uninstall import format_size
 
 # Register pip-installed CUDA / cuDNN DLLs BEFORE importing ctranslate2 / faster_whisper
 register_cuda_dlls()
 
 import ctranslate2  # noqa: E402
+import huggingface_hub  # noqa: E402
 from faster_whisper import WhisperModel  # noqa: E402
+from faster_whisper.utils import _MODELS as _WHISPER_MODELS, download_model as _fw_download_model  # noqa: E402
 from faster_whisper.vad import (  # noqa: E402
     VadOptions,
     collect_chunks,
     get_speech_timestamps,
 )
+from tqdm import tqdm as _BaseTqdm  # noqa: E402
 
 log = logging.getLogger("voicetype.transcriber")
 
@@ -150,6 +154,127 @@ def choose_fallback_language(
     return None
 
 
+_WHISPER_ALLOW_PATTERNS = [
+    "config.json",
+    "preprocessor_config.json",
+    "model.bin",
+    "tokenizer.json",
+    "vocabulary.*",
+]
+
+
+def _make_hf_progress_tqdm_class(
+    stage_label: str,
+    on_progress: Optional[Callable[[str, int, str], None]],
+):
+    """Build a silent tqdm subclass that forwards byte-accurate Hugging Face download progress."""
+    lock = threading.Lock()
+    byte_bars: list = []
+    state = {"last_pct": -1, "last_emit": 0.0}
+
+    def _emit_best(force: bool = False) -> None:
+        if on_progress is None:
+            return
+        now = time.monotonic()
+        with lock:
+            # Prefer reconstruction/file bar if active, else highest-progress byte bar
+            candidates = [b for b in byte_bars if getattr(b, "total", 0) and getattr(b, "total", 0) > 0]
+            if not candidates:
+                return
+            reconstruct = [
+                b for b in candidates
+                if "reconstruct" in str(getattr(b, "desc", "") or "").lower() and getattr(b, "n", 0) > 0
+            ]
+            chosen = reconstruct[0] if reconstruct else max(candidates, key=lambda b: (getattr(b, "n", 0), getattr(b, "total", 0)))
+            done = max(0, int(getattr(chosen, "n", 0) or 0))
+            total = max(1, int(getattr(chosen, "total", 1) or 1))
+            pct = min(99, max(0, int(done * 100 / total)))
+            if not force and pct == state["last_pct"] and (now - state["last_emit"]) < 0.25:
+                return
+            state["last_pct"] = pct
+            state["last_emit"] = now
+        on_progress(stage_label, pct, f"{format_size(done)} / {format_size(total)}")
+
+    class _SilentProgressTqdm(_BaseTqdm):
+        def __init__(self, *args, **kwargs):
+            kwargs.pop("name", None)
+            unit = kwargs.get("unit", "it")
+            desc = kwargs.get("desc", "")
+            total = kwargs.get("total", None)
+            initial = kwargs.get("initial", 0) or 0
+            kwargs["disable"] = True
+            super().__init__(*args, **kwargs)
+            # tqdm(disable=True) skips setting unit/desc/n updates; track them explicitly
+            self.unit = unit
+            self.desc = desc
+            if total is not None:
+                self.total = total
+            self.n = initial
+            if self.unit == "B":
+                with lock:
+                    byte_bars.append(self)
+
+        def update(self, n=1):
+            if n:
+                self.n = (self.n or 0) + n
+            if self.unit == "B":
+                _emit_best()
+            return True
+
+        def refresh(self, *args, **kwargs):
+            if self.unit == "B":
+                _emit_best()
+            return True
+
+        def close(self):
+            if self.unit == "B":
+                _emit_best(force=True)
+            super().close()
+
+    return _SilentProgressTqdm
+
+
+def _resolve_or_download_model(
+    model_size: str,
+    download_root: Optional[str],
+    on_progress: Optional[Callable[[str, int, str], None]] = None,
+) -> str:
+    """Return local cached model directory, downloading with real 0-100% progress if missing."""
+    # 1. Instant local cache hit (zero network I/O)
+    try:
+        cached = _fw_download_model(
+            model_size,
+            local_files_only=True,
+            cache_dir=download_root,
+        )
+        if cached:
+            return cached
+    except Exception:
+        pass
+
+    # 2. Download with byte-accurate progress reporting via huggingface_hub
+    repo_id = model_size if "/" in model_size else _WHISPER_MODELS.get(model_size)
+    if not repo_id:
+        return model_size
+
+    stage = t("prog_downloading_model", model=model_size)
+    if on_progress:
+        on_progress(stage, 0, "")
+
+    tqdm_cls = _make_hf_progress_tqdm_class(stage, on_progress)
+    kwargs = {
+        "allow_patterns": _WHISPER_ALLOW_PATTERNS,
+        "tqdm_class": tqdm_cls,
+    }
+    if download_root is not None:
+        kwargs["cache_dir"] = download_root
+
+    local_dir = huggingface_hub.snapshot_download(repo_id, **kwargs)
+    if on_progress:
+        on_progress(stage, 100, "")
+    return local_dir
+
+
 class WhisperTranscriber:
     """Thread-safe faster-whisper wrapper with automatic GPU->CPU fallback and VRAM unload."""
 
@@ -208,11 +333,11 @@ class WhisperTranscriber:
         if self._model is None:
             raise RuntimeError(self._last_load_error or t("err_model_not_loaded"))
 
-    def _create_model(self, model_size: str, dev: str, ct: str, download_root: Optional[str]) -> WhisperModel:
-        # Try cached local files first (instant offline load & faster wake-up!)
+    def _create_model(self, model_path_or_size: str, dev: str, ct: str, download_root: Optional[str]) -> WhisperModel:
+        # Try cached/resolved local path first (instant offline load & faster wake-up!)
         try:
             return WhisperModel(
-                model_size,
+                model_path_or_size,
                 device=dev,
                 compute_type=ct,
                 download_root=download_root,
@@ -220,7 +345,7 @@ class WhisperTranscriber:
             )
         except Exception:
             return WhisperModel(
-                model_size,
+                model_path_or_size,
                 device=dev,
                 compute_type=ct,
                 download_root=download_root,
@@ -233,6 +358,7 @@ class WhisperTranscriber:
         device: str = "auto",
         compute_type: str = "auto",
         on_status: Optional[Callable[[str], None]] = None,
+        on_progress: Optional[Callable[[str, int, str], None]] = None,
         skip_warmup: bool = False,
     ) -> str:
         """Load or reload the Whisper model. Returns active backend label."""
@@ -266,7 +392,7 @@ class WhisperTranscriber:
             t0 = time.perf_counter()
             wants_cuda = (device == "cuda") or (device == "auto" and (cuda_available() or nvidia_gpu_present()))
             if wants_cuda and IS_FROZEN and not has_cuda_runtime_dlls():
-                ensure_cuda_runtime_dlls(on_status=on_status)
+                ensure_cuda_runtime_dlls(on_status=on_status, on_progress=on_progress)
 
             use_cuda = (device == "cuda") or (device == "auto" and cuda_available())
             attempts = []
@@ -282,15 +408,27 @@ class WhisperTranscriber:
             if download_root:
                 MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
+            # Ensure model files exist locally (reports real 0-100% download progress when downloading)
+            model_source = _resolve_or_download_model(
+                model_size,
+                download_root,
+                on_progress=on_progress,
+            )
+
             last_err: Optional[Exception] = None
             for dev, ct in attempts:
+                label = "GPU" if dev == "cuda" else "CPU"
+                load_msg = t("status_loading_model", model=model_size, device=label)
                 if on_status:
-                    label = "GPU" if dev == "cuda" else "CPU"
-                    on_status(t("status_loading_model", model=model_size, device=label))
+                    on_status(load_msg)
+                if on_progress:
+                    on_progress(load_msg, 20, "")
                 try:
-                    model = self._create_model(model_size, dev, ct, download_root)
+                    model = self._create_model(model_source, dev, ct, download_root)
                     # Fast 1-token CUDA verification warmup (~0.1s instead of multi-second silence decode)
                     if dev == "cuda" and not skip_warmup:
+                        if on_progress:
+                            on_progress(t("prog_warming_up"), 80, "")
                         dummy = np.zeros((3200,), dtype=np.float32)
                         segs, _ = model.transcribe(
                             dummy,
@@ -309,6 +447,8 @@ class WhisperTranscriber:
                         self._active_device = dev
                         self._active_compute = ct
                         self._has_loaded_once = True
+                    if on_progress:
+                        on_progress(t("prog_ready"), 100, "")
                     log.info("Loaded %s in %.2fs", self.backend_label, time.perf_counter() - t0)
                     return self.backend_label
                 except Exception as exc:

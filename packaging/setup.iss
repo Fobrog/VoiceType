@@ -7,7 +7,7 @@
 ;  - Silent auto-update relaunch & full clean uninstaller
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "1.3.1"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "VoiceType"
 #define MyAppExeName "VoiceType.exe"
 

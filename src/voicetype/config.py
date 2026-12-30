@@ -48,6 +48,9 @@ class AppConfig:
 
     # System & updates settings
     ui_language: str = "auto"           # "auto" (Windows UI lang) or "en", "ru", "uk", "es", "de", "fr", "pt", "zh", "ja", "tr"
+    ui_font_scale: int = 100            # Settings / UI scale percentage (80..150)
+    settings_width: Optional[int] = None
+    settings_height: Optional[int] = None
     autostart: bool = False             # Launch with Windows
     auto_check_updates: bool = True     # Check GitHub Releases on startup
     github_repo: str = ""               # Optional override ("owner/repo")

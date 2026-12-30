@@ -9,7 +9,9 @@ import numpy as np
 import sounddevice as sd
 from pynput import keyboard as pynput_kb
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -21,7 +23,9 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from voicetype import APP_NAME, APP_VERSION
@@ -37,127 +41,206 @@ from voicetype.system.hotkeys import format_hotkey, key_to_token
 from voicetype.system.text_input import is_autostart_enabled
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
 
-DARK_STYLE = """
-QDialog {
+MIN_FONT_SCALE = 80
+MAX_FONT_SCALE = 150
+FONT_SCALE_STEP = 10
+
+
+def clamp_font_scale(scale_pct: int) -> int:
+    try:
+        val = int(scale_pct)
+    except (TypeError, ValueError):
+        val = 100
+    return max(MIN_FONT_SCALE, min(MAX_FONT_SCALE, val))
+
+
+def build_dark_style(scale_pct: int = 100) -> str:
+    s = clamp_font_scale(scale_pct) / 100.0
+    base_pt = round(9.5 * s, 1)
+    title_pt = round(14.0 * s, 1)
+    sec_pt = round(9.0 * s, 1)
+    sub_pt = round(8.5 * s, 1)
+    preset_pt = round(8.0 * s, 1)
+    cb_px = max(14, int(round(17 * s)))
+    in_min_h = max(18, int(round(20 * s)))
+    in_pad_v = max(4, int(round(6 * s)))
+    in_pad_h = max(7, int(round(10 * s)))
+    btn_pad_v = max(4, int(round(6 * s)))
+    btn_pad_h = max(9, int(round(12 * s)))
+    pri_pad_v = max(6, int(round(8 * s)))
+    pri_pad_h = max(14, int(round(20 * s)))
+    bar_h = max(8, int(round(10 * s)))
+
+    return f"""
+QDialog {{
     background-color: #111420;
     color: #F1F5F9;
     font-family: 'Segoe UI';
-    font-size: 9.5pt;
-}
-QLabel {
+    font-size: {base_pt}pt;
+}}
+QWidget#ScrollContent {{
+    background-color: #111420;
+}}
+QScrollArea {{
+    background-color: transparent;
+    border: none;
+}}
+QScrollBar:vertical {{
+    background: #111420;
+    width: 9px;
+    margin: 2px 0px 2px 0px;
+}}
+QScrollBar::handle:vertical {{
+    background: #2E3754;
+    min-height: 28px;
+    border-radius: 4px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: #4F46E5;
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0px;
+}}
+QLabel {{
     color: #CBD5E1;
-}
-QLabel#TitleLabel {
+    font-size: {base_pt}pt;
+}}
+QLabel#TitleLabel {{
     color: #F8FAFC;
-    font-size: 14pt;
+    font-size: {title_pt}pt;
     font-weight: 700;
-}
-QLabel#SectionLabel {
+}}
+QLabel#SectionLabel {{
     color: #818CF8;
-    font-size: 9pt;
+    font-size: {sec_pt}pt;
     font-weight: 700;
     margin-top: 6px;
-}
-QLabel#SubtleLabel {
+}}
+QLabel#SubtleLabel {{
     color: #64748B;
-    font-size: 8.5pt;
-}
-QFrame#Card {
+    font-size: {sub_pt}pt;
+}}
+QFrame#Card {{
     background-color: #181C2C;
     border: 1px solid #262D45;
     border-radius: 10px;
-}
-QComboBox, QLineEdit {
+}}
+QComboBox, QLineEdit {{
     background-color: #0F121D;
     color: #F1F5F9;
     border: 1px solid #2E3754;
     border-radius: 6px;
-    padding: 6px 10px;
-    min-height: 20px;
-}
-QComboBox:hover, QLineEdit:hover {
+    padding: {in_pad_v}px {in_pad_h}px;
+    min-height: {in_min_h}px;
+    font-size: {base_pt}pt;
+}}
+QComboBox:hover, QLineEdit:hover {{
     border-color: #6366F1;
-}
-QComboBox:disabled {
+}}
+QComboBox:disabled {{
     background-color: #0B0D15;
     color: #64748B;
     border-color: #1E2438;
-}
-QComboBox QAbstractItemView {
+}}
+QComboBox QAbstractItemView {{
     background-color: #181C2C;
     color: #F1F5F9;
     selection-background-color: #4338CA;
     border: 1px solid #334155;
-}
-QPushButton {
+    font-size: {base_pt}pt;
+}}
+QPushButton {{
     background-color: #232942;
     color: #F1F5F9;
     border: 1px solid #364166;
     border-radius: 7px;
-    padding: 6px 12px;
+    padding: {btn_pad_v}px {btn_pad_h}px;
     font-weight: 600;
-}
-QPushButton:hover {
+    font-size: {base_pt}pt;
+}}
+QPushButton:hover {{
     background-color: #2D3554;
     border-color: #6366F1;
-}
-QPushButton#PrimaryBtn {
+}}
+QPushButton:disabled {{
+    background-color: #151926;
+    color: #475569;
+    border-color: #22293F;
+}}
+QPushButton#PrimaryBtn {{
     background-color: #4F46E5;
     border-color: #6366F1;
     color: #FFFFFF;
-    padding: 8px 20px;
-}
-QPushButton#PrimaryBtn:hover {
+    padding: {pri_pad_v}px {pri_pad_h}px;
+}}
+QPushButton#PrimaryBtn:hover {{
     background-color: #4338CA;
-}
-QPushButton#CaptureActive {
+}}
+QPushButton#CaptureActive {{
     background-color: #991B1B;
     border-color: #EF4444;
     color: #FFFFFF;
-}
-QPushButton#DangerBtn {
+}}
+QPushButton#DangerBtn {{
     background-color: #2A161A;
     border-color: #7F1D1D;
     color: #FCA5A5;
-}
-QPushButton#DangerBtn:hover {
+}}
+QPushButton#DangerBtn:hover {{
     background-color: #7F1D1D;
     border-color: #EF4444;
     color: #FFFFFF;
-}
-QPushButton#PresetBtn {
+}}
+QPushButton#PresetBtn {{
     padding: 3px 9px;
-    font-size: 8pt;
+    font-size: {preset_pt}pt;
     font-weight: 500;
     border-radius: 5px;
-}
-QCheckBox {
+}}
+QPushButton#ZoomBtn {{
+    background-color: #1B2136;
+    border: 1px solid #303A5C;
+    border-radius: 6px;
+    padding: 3px 8px;
+    font-size: {sub_pt}pt;
+    font-weight: 600;
+    color: #E2E8F0;
+}}
+QPushButton#ZoomBtn:hover {{
+    background-color: #283150;
+    border-color: #6366F1;
+}}
+QCheckBox {{
     spacing: 8px;
     color: #E2E8F0;
-}
-QCheckBox::indicator {
-    width: 17px;
-    height: 17px;
+    font-size: {base_pt}pt;
+}}
+QCheckBox::indicator {{
+    width: {cb_px}px;
+    height: {cb_px}px;
     border-radius: 4px;
     border: 1px solid #475569;
     background: #0F121D;
-}
-QCheckBox::indicator:checked {
+}}
+QCheckBox::indicator:checked {{
     background: #4F46E5;
     border-color: #818CF8;
-}
-QProgressBar {
+}}
+QProgressBar {{
     background-color: #0F121D;
     border: 1px solid #2E3754;
     border-radius: 5px;
-    height: 10px;
+    height: {bar_h}px;
     text-align: center;
-}
-QProgressBar::chunk {
+}}
+QProgressBar::chunk {{
     background-color: #10B981;
     border-radius: 4px;
-}
+}}
 """
+
+
+DARK_STYLE = build_dark_style(100)
 
 def _models_list():
     return [
@@ -205,12 +288,12 @@ def _idle_unload_list():
 class UninstallConfirmDialog(QDialog):
     """Confirmation dialog letting the user choose what to remove."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, scale_pct: int = 100) -> None:
         super().__init__(parent)
         self.setWindowTitle(t("uninst_title", app=APP_NAME))
         self.setModal(True)
-        self.setMinimumWidth(420)
-        self.setStyleSheet(DARK_STYLE)
+        self.setMinimumWidth(int(round(420 * clamp_font_scale(scale_pct) / 100.0)))
+        self.setStyleSheet(build_dark_style(scale_pct))
 
         app_bytes, models_bytes = get_cleanup_sizes()
 
@@ -270,10 +353,11 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(t("settings_title", app=APP_NAME))
         self.setModal(True)
-        self.setMinimumWidth(540)
-        self.setStyleSheet(DARK_STYLE)
+        self.setSizeGripEnabled(True)
+        self.setMinimumSize(460, 420)
 
         self._config = copy.deepcopy(config)
+        self._font_scale: int = clamp_font_scale(getattr(config, "ui_font_scale", 100))
         self._hotkey_value = config.hotkey
         self._capturing = False
         self._capture_listener: Optional[pynput_kb.Listener] = None
@@ -286,20 +370,61 @@ class SettingsDialog(QDialog):
 
         self._captured_hotkey_sig.connect(self._finish_hotkey_capture)
 
-        root = QVBoxLayout(self)
-        root.setSpacing(10)
-        root.setContentsMargins(18, 16, 18, 16)
+        outer = QVBoxLayout(self)
+        outer.setSpacing(10)
+        outer.setContentsMargins(16, 14, 16, 14)
 
-        # Header
+        # Pinned Header with Title + Version + Live Font Scale Controls (A- / 100% / A+)
         header_row = QHBoxLayout()
+        header_row.setSpacing(8)
+        title_box = QVBoxLayout()
+        title_box.setSpacing(1)
         title = QLabel(f"🎙 {APP_NAME}")
         title.setObjectName("TitleLabel")
         ver = QLabel(f"v{APP_VERSION}  •  {backend_label}")
         ver.setObjectName("SubtleLabel")
-        header_row.addWidget(title)
-        header_row.addStretch(1)
-        header_row.addWidget(ver)
-        root.addLayout(header_row)
+        title_box.addWidget(title)
+        title_box.addWidget(ver)
+        header_row.addLayout(title_box, 1)
+
+        zoom_row = QHBoxLayout()
+        zoom_row.setSpacing(4)
+        self._zoom_out_btn = QPushButton("A−")
+        self._zoom_out_btn.setObjectName("ZoomBtn")
+        self._zoom_out_btn.setToolTip(t("tip_font_dec"))
+        self._zoom_out_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._zoom_out_btn.clicked.connect(lambda: self.change_font_scale(-FONT_SCALE_STEP))
+
+        self._zoom_reset_btn = QPushButton(f"{self._font_scale}%")
+        self._zoom_reset_btn.setObjectName("ZoomBtn")
+        self._zoom_reset_btn.setToolTip(t("tip_font_reset"))
+        self._zoom_reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._zoom_reset_btn.clicked.connect(lambda: self.set_font_scale(100))
+
+        self._zoom_in_btn = QPushButton("A+")
+        self._zoom_in_btn.setObjectName("ZoomBtn")
+        self._zoom_in_btn.setToolTip(t("tip_font_inc"))
+        self._zoom_in_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._zoom_in_btn.clicked.connect(lambda: self.change_font_scale(FONT_SCALE_STEP))
+
+        zoom_row.addWidget(self._zoom_out_btn)
+        zoom_row.addWidget(self._zoom_reset_btn)
+        zoom_row.addWidget(self._zoom_in_btn)
+        header_row.addLayout(zoom_row)
+        outer.addLayout(header_row)
+
+        # Scrollable content area so window is freely resizable at any font scale
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content.setObjectName("ScrollContent")
+        root = QVBoxLayout(content)
+        root.setSpacing(10)
+        root.setContentsMargins(0, 2, 6, 4)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
 
         # --- Section 1: Controls ---
         sec1 = QLabel(t("sec_controls"))
@@ -478,8 +603,9 @@ class SettingsDialog(QDialog):
 
         root.addWidget(card4)
 
-        # Buttons
+        # Pinned footer action buttons
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
         uninstall_btn = QPushButton(t("btn_uninstall"))
         uninstall_btn.setObjectName("DangerBtn")
         uninstall_btn.clicked.connect(self._on_uninstall_clicked)
@@ -495,12 +621,79 @@ class SettingsDialog(QDialog):
         save_btn.clicked.connect(self._on_save)
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
-        root.addLayout(btn_row)
+        outer.addLayout(btn_row)
+
+        # Keyboard zoom shortcuts (Ctrl++, Ctrl+-, Ctrl+0)
+        QShortcut(QKeySequence("Ctrl++"), self, activated=lambda: self.change_font_scale(FONT_SCALE_STEP))
+        QShortcut(QKeySequence("Ctrl+="), self, activated=lambda: self.change_font_scale(FONT_SCALE_STEP))
+        QShortcut(QKeySequence("Ctrl+-"), self, activated=lambda: self.change_font_scale(-FONT_SCALE_STEP))
+        QShortcut(QKeySequence("Ctrl+0"), self, activated=lambda: self.set_font_scale(100))
+
+        # Apply initial scale & restore saved window size
+        self._apply_font_scale(adjust_window=False)
+        self._apply_initial_geometry()
 
         # Timer for mic level UI bar
         self._meter_timer = QTimer(self)
         self._meter_timer.setInterval(40)
         self._meter_timer.timeout.connect(self._update_mic_bar)
+
+    def _apply_initial_geometry(self) -> None:
+        s = self._font_scale / 100.0
+        default_w = int(round(600 * s))
+        default_h = int(round(720 * s))
+        w = int(self._config.settings_width) if self._config.settings_width else default_w
+        h = int(self._config.settings_height) if self._config.settings_height else default_h
+
+        screen = QApplication.primaryScreen()
+        if screen:
+            geo = screen.availableGeometry()
+            w = min(max(460, w), int(geo.width() * 0.92))
+            h = min(max(420, h), int(geo.height() * 0.90))
+        self.resize(w, h)
+
+    def change_font_scale(self, delta: int) -> None:
+        self.set_font_scale(self._font_scale + delta)
+
+    def set_font_scale(self, new_scale: int) -> None:
+        clamped = clamp_font_scale(new_scale)
+        if clamped == self._font_scale:
+            return
+        old_scale = self._font_scale
+        self._font_scale = clamped
+        self._apply_font_scale(adjust_window=True, old_scale=old_scale)
+
+    def _apply_font_scale(self, *, adjust_window: bool = False, old_scale: int = 100) -> None:
+        s = self._font_scale / 100.0
+        self.setStyleSheet(build_dark_style(self._font_scale))
+        self._hotkey_btn.setMinimumWidth(int(round(190 * s)))
+        self._refresh_mic_btn.setFixedWidth(max(30, int(round(36 * s))))
+        self._mic_test_btn.setFixedWidth(max(86, int(round(104 * s))))
+        self._zoom_reset_btn.setText(f"{self._font_scale}%")
+        self._zoom_out_btn.setEnabled(self._font_scale > MIN_FONT_SCALE)
+        self._zoom_in_btn.setEnabled(self._font_scale < MAX_FONT_SCALE)
+
+        if adjust_window and old_scale > 0:
+            ratio = self._font_scale / float(old_scale)
+            target_w = int(round(self.width() * ratio))
+            target_h = int(round(self.height() * ratio))
+            screen = QApplication.primaryScreen()
+            if screen:
+                geo = screen.availableGeometry()
+                target_w = min(max(460, target_w), int(geo.width() * 0.92))
+                target_h = min(max(420, target_h), int(geo.height() * 0.90))
+            self.resize(target_w, target_h)
+
+    def wheelEvent(self, event) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            delta = event.angleDelta().y()
+            if delta > 0:
+                self.change_font_scale(FONT_SCALE_STEP)
+            elif delta < 0:
+                self.change_font_scale(-FONT_SCALE_STEP)
+            event.accept()
+            return
+        super().wheelEvent(event)
 
     @staticmethod
     def _select_combo_data(combo: QComboBox, value: str) -> None:
@@ -660,7 +853,7 @@ class SettingsDialog(QDialog):
     def _on_uninstall_clicked(self) -> None:
         self._stop_hotkey_capture()
         self._stop_mic_test()
-        dlg = UninstallConfirmDialog(self)
+        dlg = UninstallConfirmDialog(self, scale_pct=self._font_scale)
         if dlg.exec() == QDialog.DialogCode.Accepted:
             rm_models = dlg.remove_models_cb.isChecked()
             rm_app = dlg.remove_app_cb.isChecked()
@@ -678,6 +871,9 @@ class SettingsDialog(QDialog):
         self._config.floating_mode = self._floating_mode_combo.currentData()
         self._config.show_floating_button = self._config.floating_mode != "hidden"
         self._config.ui_language = self._ui_lang_combo.currentData() or "auto"
+        self._config.ui_font_scale = self._font_scale
+        self._config.settings_width = int(self.width())
+        self._config.settings_height = int(self.height())
         self._config.input_device = dev_idx
         self._config.input_device_name = dev_name
         self._config.model_size = self._model_combo.currentData()
