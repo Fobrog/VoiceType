@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from voicetype.ui.icons import make_line_pixmap
-from voicetype.ui.theme import THEME_PRESETS, ThemePalette, blend_hex, resolve_theme
+from voicetype.ui.theme import THEME_PRESETS, ThemePalette, blend_hex, contrast_text, resolve_theme
 
 
 class ToggleSwitch(QAbstractButton):
@@ -360,4 +360,55 @@ class ThemeSwatchCard(QPushButton):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             self._label,
         )
+        p.end()
+
+
+class ColorDotButton(QPushButton):
+    """Tactile circular color swatch with crisp rim and contrast checkmark when selected."""
+
+    def __init__(self, hex_color: str, tooltip: str = "", parent=None) -> None:
+        super().__init__(parent)
+        self.hex_color = hex_color.upper()
+        self._selected = False
+        self._outer_theme = resolve_theme()
+        self.setToolTip(tooltip or self.hex_color)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(28, 28)
+
+    def set_selected(self, selected: bool, outer_theme: ThemePalette) -> None:
+        self._selected = bool(selected)
+        self._outer_theme = outer_theme
+        self.update()
+
+    def paintEvent(self, event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+
+        # Active outer focus ring
+        if self._selected:
+            ring_col = QColor(self._outer_theme.accent)
+            p.setPen(QPen(ring_col, 2.0))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), 12.2, 12.2)
+
+        # Color fill circle with subtle contrast rim so pure black/white always stay crisp
+        fill_col = QColor(self.hex_color)
+        rim_col = QColor(255, 255, 255, 95) if fill_col.lightness() < 60 else QColor(15, 23, 42, 65)
+        p.setBrush(fill_col)
+        p.setPen(QPen(rim_col, 1.1))
+        rad = 9.0 if self._selected else 9.8
+        p.drawEllipse(QPointF(cx, cy), rad, rad)
+
+        # Crisp contrast checkmark inside selected dot
+        if self._selected:
+            chk_col = QColor(contrast_text(self.hex_color))
+            p.setPen(QPen(chk_col, 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            path = QPainterPath()
+            path.moveTo(cx - 3.6, cy + 0.2)
+            path.lineTo(cx - 1.0, cy + 2.8)
+            path.lineTo(cx + 3.8, cy - 2.6)
+            p.drawPath(path)
         p.end()

@@ -21,7 +21,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QWidget
 
 from voicetype.i18n import t
-from voicetype.ui.theme import ThemePalette, blend_hex, contrast_text, resolve_theme
+from voicetype.ui.theme import (
+    ThemePalette,
+    blend_hex,
+    contrast_text,
+    relative_luminance,
+    resolve_theme,
+)
 
 # Win32 constants for non-activating floating overlay
 GWL_EXSTYLE = -20
@@ -151,6 +157,7 @@ class FloatingMicButton(QWidget):
         self._hovered: bool = False
         self._close_hovered: bool = False
         self._rec_start_time: float = 0.0
+        self._recording_preview_active: bool = False
 
         # Spring reveal / hide animation state (1.0 = fully revealed)
         self._appear_t: float = 1.0
@@ -353,8 +360,24 @@ class FloatingMicButton(QWidget):
         if self._state == self.STATE_LOADING:
             self.update()
 
+    def set_recording_preview(self, active: bool) -> None:
+        """Toggle a gentle synthetic voice animation while previewing recording colors in Settings."""
+        self._recording_preview_active = bool(active)
+        if active:
+            self._state = self.STATE_RECORDING
+            self._rec_start_time = time.monotonic()
+            self._state_pulse = 0.75
+            self._level = 0.55
+        elif self._state == self.STATE_RECORDING:
+            self._state = self.STATE_IDLE
+            self._level = 0.0
+            self._smooth_level = 0.0
+        self._sync_anim_timer()
+        self.update()
+
     def set_state(self, state: str, message: str = "", flash_ms: int = 0) -> None:
         self._flash_timer.stop()
+        self._recording_preview_active = False
         prev_state = self._state
         self._state = state
         self._status_text = message
@@ -410,6 +433,9 @@ class FloatingMicButton(QWidget):
                 self._state_pulse = 0.0
 
         if self._state == self.STATE_RECORDING:
+            if self._recording_preview_active:
+                # Smooth breathing waveform during Settings color preview
+                self._level = 0.34 + 0.36 * (0.5 + 0.5 * math.sin(self._phase * 0.85))
             self._smooth_level = self._smooth_level * 0.62 + self._level * 0.38
             # Push into rolling energy buffer for Dot Scope & Wave visualizers
             self._energy_history.pop(0)
@@ -520,15 +546,35 @@ class FloatingMicButton(QWidget):
         th = self._theme
 
         # State palette — EVERY state honors the user's selected theme palette!
+        rec_lum = relative_luminance(th.recording)
+        rec_dark_on_dark = (not th.is_light) and rec_lum < 0.16
+        rec_light_on_light = th.is_light and rec_lum > 0.86
+        circle_rim: Optional[QColor] = None
+
         if self._state == self.STATE_RECORDING:
             accent = QColor(th.recording)
-            bg_top = QColor(blend_hex(th.pill_bg_top, th.recording, 0.08 if th.is_light else 0.10))
+            if rec_dark_on_dark:
+                # Stealth black recording on dark theme: deep obsidian body + crisp metallic silver rim
+                bg_top = QColor(blend_hex(th.pill_bg_top, "#000000", 0.38))
+                bg_bot = QColor(blend_hex(th.pill_bg_bot, "#000000", 0.45))
+                pulse = 0.55 + 0.45 * math.sin(self._phase * 0.9)
+                border_color = QColor(228, 228, 231, int(120 + 95 * pulse))
+                circle_rim = QColor(255, 255, 255, 130)
+            elif rec_light_on_light:
+                # Pure white recording on light theme: frosted white body + crisp slate rim
+                bg_top = QColor("#FFFFFF")
+                bg_bot = QColor(blend_hex(th.pill_bg_bot, "#FFFFFF", 0.45))
+                pulse = 0.55 + 0.45 * math.sin(self._phase * 0.9)
+                border_color = QColor(30, 41, 59, int(95 + 85 * pulse))
+                circle_rim = QColor(15, 23, 42, 95)
+            else:
+                bg_top = QColor(blend_hex(th.pill_bg_top, th.recording, 0.08 if th.is_light else 0.12))
+                bg_bot = QColor(blend_hex(th.pill_bg_bot, th.recording, 0.06 if th.is_light else 0.09))
+                pulse = 0.55 + 0.45 * math.sin(self._phase * 0.9)
+                border_color = QColor(th.recording)
+                border_color.setAlpha(int(165 + 90 * pulse))
             bg_top.setAlpha(244)
-            bg_bot = QColor(blend_hex(th.pill_bg_bot, th.recording, 0.06 if th.is_light else 0.08))
             bg_bot.setAlpha(248)
-            pulse = 0.55 + 0.45 * math.sin(self._phase * 0.9)
-            border_color = QColor(th.recording)
-            border_color.setAlpha(int(165 + 90 * pulse))
             icon_fg = QColor(contrast_text(th.recording))
         elif self._state == self.STATE_TRANSCRIBING:
             accent = QColor(th.accent)
@@ -575,10 +621,11 @@ class FloatingMicButton(QWidget):
             icon_fg = QColor(th.accent_fg)
 
         # Soft layered ambient glow ring
+        glow_base = border_color if (self._state == self.STATE_RECORDING and (rec_dark_on_dark or rec_light_on_light)) else accent
         for spread, alpha_base in ((2.6, 24), (1.2, 42)):
             glow_path = QPainterPath()
             glow_path.addRoundedRect(rect.adjusted(-spread, -spread, spread, spread), radius + spread, radius + spread)
-            glow_col = QColor(accent)
+            glow_col = QColor(glow_base)
             glow_col.setAlpha(alpha_base + (24 if self._state == self.STATE_RECORDING else 0))
             painter.fillPath(glow_path, glow_col)
 
@@ -608,17 +655,22 @@ class FloatingMicButton(QWidget):
         circle_rect = QRectF(cx - circle_d / 2.0, cy - circle_d / 2.0, circle_d, circle_d)
 
         if self._state == self.STATE_RECORDING:
-            # Double concentric voice-reactive halo
-            for mult, alpha in ((1.0, 68), (1.7, 30)):
+            # Double concentric voice-reactive halo (contrast-safe for black on dark & white on light)
+            halo_base = (
+                QColor(228, 228, 231)
+                if rec_dark_on_dark
+                else (QColor(30, 41, 59) if rec_light_on_light else QColor(th.recording))
+            )
+            for mult, alpha in ((1.0, 62 if not rec_light_on_light else 38), (1.7, 26 if not rec_light_on_light else 18)):
                 halo_r = circle_d / 2.0 + (2.4 + 4.2 * self._smooth_level) * mult
-                halo_col = QColor(th.recording)
+                halo_col = QColor(halo_base)
                 halo_col.setAlpha(alpha)
                 painter.setBrush(halo_col)
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.drawEllipse(QPointF(cx, cy), halo_r, halo_r)
 
         painter.setBrush(accent)
-        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setPen(QPen(circle_rim, 1.35) if circle_rim is not None else Qt.PenStyle.NoPen)
         painter.drawEllipse(circle_rect)
 
         self._draw_circle_icon(painter, cx, cy, icon_fg)
@@ -742,14 +794,31 @@ class FloatingMicButton(QWidget):
         painter.setPen(QColor(th.text))
         painter.drawText(timer_rect, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, timer_text)
 
+    def _recording_viz_colors(self) -> tuple[QColor, QColor]:
+        """Return (primary, secondary) high-contrast visualizer colors derived from recording color."""
+        th = self._theme
+        rec_lum = relative_luminance(th.recording)
+        if not th.is_light and rec_lum < 0.16:
+            # Stealth black on dark theme -> crisp silver-white + subtle smoke
+            return QColor("#F4F4F5"), QColor("#A1A1AA")
+        if th.is_light and rec_lum > 0.86:
+            # Pure white on light theme -> sleek slate + theme accent
+            return QColor("#1E293B"), QColor(th.accent)
+        primary = QColor(th.recording if th.is_light else blend_hex(th.recording, "#FFFFFF", 0.18))
+        secondary = QColor(
+            blend_hex(th.recording, th.accent, 0.45)
+            if th.is_light
+            else blend_hex(th.recording, "#FFFFFF", 0.48)
+        )
+        return primary, secondary
+
     def _draw_dot_scope_visualizer(self, painter: QPainter, area: QRectF) -> None:
         """Hex-inspired 2D Dot Scope: matrix of glowing dots illuminated by braided voice waves."""
         cols, rows = 18, 5
         dx = area.width() / max(1, cols - 1)
         dy = area.height() / max(1, rows - 1)
         th = self._theme
-        accent_col = QColor(th.accent if th.is_light else th.accent_light)
-        rec_col = QColor(th.recording if th.is_light else th.recording_light)
+        rec_col, secondary_col = self._recording_viz_colors()
         dim_alpha = 26 if not th.is_light else 34
 
         painter.setPen(Qt.PenStyle.NoPen)
@@ -777,9 +846,9 @@ class FloatingMicButton(QWidget):
                 bright = max(b_a, b_b)
 
                 if b_a >= b_b:
-                    col = QColor(accent_col)
-                else:
                     col = QColor(rec_col)
+                else:
+                    col = QColor(secondary_col)
 
                 alpha = int(dim_alpha + (255 - dim_alpha) * min(1.0, bright))
                 col.setAlpha(alpha)
@@ -789,16 +858,16 @@ class FloatingMicButton(QWidget):
 
     def _draw_wave_visualizer(self, painter: QPainter, area: QRectF) -> None:
         """Fluid dual harmonic glowing Bezier voice wave."""
-        th = self._theme
         mid_y = area.center().y()
         max_amp = area.height() * 0.46
         amp = max(2.2, (0.16 + self._smooth_level * 0.92) * max_amp)
         steps = 28
+        primary_col, secondary_col = self._recording_viz_colors()
 
-        for layer_idx, (phase_mult, freq_mult, width, alpha, col_hex) in enumerate(
+        for layer_idx, (phase_mult, freq_mult, width, alpha, base_qcol) in enumerate(
             [
-                (1.1, 4.5, 1.8, 120, th.accent_light if not th.is_light else th.accent),
-                (-1.55, 6.2, 2.3, 240, th.recording_light if not th.is_light else th.recording),
+                (1.1, 4.5, 1.8, 130, secondary_col),
+                (-1.55, 6.2, 2.3, 245, primary_col),
             ]
         ):
             path = QPainterPath()
@@ -811,7 +880,7 @@ class FloatingMicButton(QWidget):
                     path.moveTo(x, y)
                 else:
                     path.lineTo(x, y)
-            col = QColor(col_hex)
+            col = QColor(base_qcol)
             col.setAlpha(alpha)
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(col, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
@@ -827,10 +896,9 @@ class FloatingMicButton(QWidget):
         start_x = area.left() + max(0.0, (area.width() - total_w) / 2.0)
         max_h = area.height()
         mid_y = area.center().y()
-        th = self._theme
 
         painter.setPen(Qt.PenStyle.NoPen)
-        bar_col = QColor(th.accent if th.is_light else th.accent_light)
+        bar_col, _ = self._recording_viz_colors()
         for i, level in enumerate(self._bars):
             h = max(4.0, level * max_h)
             x = start_x + i * (bar_w + gap)

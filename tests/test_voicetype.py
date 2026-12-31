@@ -100,6 +100,7 @@ class TestConfig(unittest.TestCase):
                 theme_bg="#101820",
                 theme_text="#FAFAFA",
                 theme_recording="#00E5FF",
+                recording_follow_theme=True,
                 settings_width=700,
                 settings_height=820,
                 idle_unload_minutes=10,
@@ -122,6 +123,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.theme_bg, "#101820")
             self.assertEqual(loaded.theme_text, "#FAFAFA")
             self.assertEqual(loaded.theme_recording, "#00E5FF")
+            self.assertTrue(loaded.recording_follow_theme)
             self.assertEqual(loaded.settings_width, 700)
             self.assertEqual(loaded.settings_height, 820)
             self.assertEqual(loaded.idle_unload_minutes, 10)
@@ -631,6 +633,39 @@ class TestUI(unittest.TestCase):
         dlg._reset_theme_colors()
         self.assertEqual(dlg._theme_preset, "midnight")
         self.assertEqual(dlg._theme_colors["accent"], "#6366F1")
+
+        # Dedicated Recording Color: Red / Black / White / custom / Match settings theme
+        rec_previews: list = []
+        dlg.recording_preview_changed.connect(rec_previews.append)
+
+        # Follow settings theme mode automatically tracks the active theme's accent
+        dlg.set_recording_follow_theme(True)
+        self.assertTrue(dlg._recording_follow_theme)
+        self.assertEqual(dlg._theme.recording, dlg._theme.accent)
+        self.assertGreaterEqual(len(rec_previews), 1)
+        dlg.apply_theme_preset("emerald")
+        self.assertEqual(dlg._theme.recording, "#10B981")
+
+        # Explicit Black & White recording colors turn off follow_theme and survive theme changes
+        dlg.set_recording_color("#111114")
+        self.assertFalse(dlg._recording_follow_theme)
+        self.assertEqual(dlg._theme.recording, "#111114")
+        dlg.apply_theme_preset("obsidian")
+        self.assertEqual(dlg._theme.recording, "#111114")
+
+        dlg.set_recording_color("#FFFFFF")
+        self.assertEqual(dlg._theme.recording, "#FFFFFF")
+        # Contrast-safe rendering for Black on Obsidian & White on Light + recording preview mode
+        pill2 = FloatingMicButton("Right Ctrl", theme=resolve_theme("obsidian", recording="#111114"))
+        pill2.set_recording_preview(True)
+        pill2._tick_animation()
+        self.assertFalse(pill2.grab().isNull())
+        pill2.apply_theme(resolve_theme("light", recording="#FFFFFF"))
+        self.assertFalse(pill2.grab().isNull())
+        pill2.set_recording_preview(False)
+        self.assertEqual(pill2._state, FloatingMicButton.STATE_IDLE)
+        pill2.close()
+        pill2.deleteLater()
 
         dlg.close()
         dlg.deleteLater()

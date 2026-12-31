@@ -66,11 +66,12 @@ class AppConfig:
     history_retention_days: int = 7     # 0=off, 1, 7, 30, -1=forever
 
     # Appearance / color theme settings
-    theme_preset: str = "midnight"      # "midnight", "emerald", "ocean", "crimson", "amber", "violet", "light", "custom"
+    theme_preset: str = "midnight"      # "midnight", "obsidian", "graphite", "emerald", "ocean", "crimson", "amber", "violet", "light", "custom"
     theme_accent: str = "#6366F1"       # Accent color (buttons, hover borders, pill idle badge, tray icon)
     theme_bg: str = "#111420"           # Main background color (Settings, pill, progress card, tray menu)
     theme_text: str = "#F1F5F9"         # Primary text color
     theme_recording: str = "#EF4444"    # Active recording color (pill halo/waveform, tray icon)
+    recording_follow_theme: bool = False  # If True, recording color automatically matches theme_accent
 
     # System & updates settings
     ui_language: str = "auto"           # "auto" (Windows UI lang) or "en", "ru", "uk", "es", "de", "fr", "pt", "zh", "ja", "tr"

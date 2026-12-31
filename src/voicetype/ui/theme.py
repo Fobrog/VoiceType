@@ -80,6 +80,18 @@ THEME_PRESETS: Dict[str, Dict[str, str]] = {
 
 DEFAULT_THEME_PRESET = "midnight"
 
+# Curated one-click recording indicator colors (key, hex, i18n label key)
+RECORDING_COLOR_PRESETS: Tuple[Tuple[str, str, str], ...] = (
+    ("red", "#EF4444", "rec_color_red"),
+    ("black", "#111114", "rec_color_black"),
+    ("white", "#FFFFFF", "rec_color_white"),
+    ("emerald", "#10B981", "rec_color_emerald"),
+    ("ocean", "#0EA5E9", "rec_color_ocean"),
+    ("violet", "#A855F7", "rec_color_violet"),
+    ("amber", "#F59E0B", "rec_color_amber"),
+    ("pink", "#EC4899", "rec_color_pink"),
+)
+
 
 def normalize_hex(value: Optional[str], fallback: str) -> str:
     """Validate and normalize a 6-digit hex color to uppercase '#RRGGBB'."""
@@ -170,6 +182,7 @@ def resolve_theme(
     bg: Optional[str] = None,
     text: Optional[str] = None,
     recording: Optional[str] = None,
+    recording_follow_theme: bool = False,
 ) -> ThemePalette:
     """Build a complete, high-contrast ThemePalette from a preset and/or custom hex colors."""
     preset_key = (preset or DEFAULT_THEME_PRESET).strip().lower()
@@ -178,7 +191,7 @@ def resolve_theme(
     eff_accent = normalize_hex(accent, base["accent"])
     eff_bg = normalize_hex(bg, base["bg"])
     eff_text = normalize_hex(text, base["text"])
-    eff_rec = normalize_hex(recording, base["recording"])
+    eff_rec = eff_accent if recording_follow_theme else normalize_hex(recording, base["recording"])
 
     light = is_light_color(eff_bg)
     acc_fg = contrast_text(eff_accent)
@@ -291,6 +304,7 @@ def theme_from_config(config) -> ThemePalette:
         bg=getattr(config, "theme_bg", None),
         text=getattr(config, "theme_text", None),
         recording=getattr(config, "theme_recording", None),
+        recording_follow_theme=bool(getattr(config, "recording_follow_theme", False)),
     )
 
 

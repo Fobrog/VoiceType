@@ -7,8 +7,8 @@
 ;  - Silent auto-update relaunch & full clean uninstaller
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "2.1.0-fixed"
-#define MyAppNumericVersion "2.1.0.0"
+#define MyAppVersion "2.2.0"
+#define MyAppNumericVersion "2.2.0.0"
 #define MyAppPublisher "VoiceType"
 #define MyAppURL "https://github.com/Fobrog/VoiceType"
 #define MyAppExeName "VoiceType.exe"

@@ -184,10 +184,10 @@ class VoiceController(QObject):
         self._idle_timer.timeout.connect(self._check_idle_unload)
         self._idle_timer.start()
 
-        # Temporary bottom-pill preview timer when switching themes in Settings
+        # Temporary bottom-pill preview timer when switching themes / recording colors in Settings
         self._preview_pill_timer = QTimer(self)
         self._preview_pill_timer.setSingleShot(True)
-        self._preview_pill_timer.timeout.connect(self._sync_floating_visibility)
+        self._preview_pill_timer.timeout.connect(self._end_pill_preview)
 
         # Ensure standard Qt alert/progress dialogs also follow the saved theme
         self._apply_app_popup_style(initial_theme)
@@ -417,6 +417,9 @@ class VoiceController(QObject):
     def start_recording(self) -> None:
         if self._recorder.is_recording or self._transcribing:
             return
+        if self._preview_pill_timer.isActive():
+            self._preview_pill_timer.stop()
+            self._floating.set_recording_preview(False)
 
         # Allow instant recording even if model was auto-unloaded (parallel wake-up!)
         if not self._transcriber.is_loaded:
@@ -846,7 +849,18 @@ class VoiceController(QObject):
             """
         )
 
-    def _apply_theme_to_ui(self, theme: ThemePalette, *, preview_pill: bool = False) -> None:
+    def _end_pill_preview(self) -> None:
+        if self._floating._recording_preview_active and not self._recorder.is_recording and not self._transcribing:
+            self._floating.set_recording_preview(False)
+        self._sync_floating_visibility()
+
+    def _apply_theme_to_ui(
+        self,
+        theme: ThemePalette,
+        *,
+        preview_pill: bool = False,
+        preview_recording: bool = False,
+    ) -> None:
         self._app.setWindowIcon(make_app_icon(theme.accent, theme.accent_fg))
         self._apply_app_popup_style(theme)
         self._floating.apply_theme(theme)
@@ -855,7 +869,14 @@ class VoiceController(QObject):
         self._progress_win.apply_theme(theme)
         if self._history_dialog is not None:
             self._history_dialog.apply_theme(theme)
-        if preview_pill and self._state == "idle" and self._effective_floating_mode() != "hidden":
+        if preview_recording and not self._recorder.is_recording and not self._transcribing and self._state == "idle":
+            if self._effective_floating_mode() != "hidden":
+                self._floating.set_recording_preview(True)
+                self._preview_pill_timer.start(3500)
+                self._floating.show_without_focus()
+        elif preview_pill and self._state == "idle" and self._effective_floating_mode() != "hidden":
+            if self._floating._recording_preview_active:
+                self._floating.set_recording_preview(False)
             if self._effective_floating_mode() == "recording":
                 self._preview_pill_timer.start(3500)
             self._floating.show_without_focus()
@@ -875,6 +896,9 @@ class VoiceController(QObject):
         self._settings_dialog = dlg
         dlg.config_saved.connect(self._apply_new_config)
         dlg.theme_preview_changed.connect(lambda th: self._apply_theme_to_ui(th, preview_pill=True))
+        dlg.recording_preview_changed.connect(
+            lambda th: self._apply_theme_to_ui(th, preview_recording=True)
+        )
         dlg.hotkey_capture_changed.connect(self._hotkeys.set_paused)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
@@ -890,6 +914,8 @@ class VoiceController(QObject):
         self._settings_dialog = None
         self._hotkeys.set_paused(False)
         self._preview_pill_timer.stop()
+        if self._floating._recording_preview_active and not self._recorder.is_recording:
+            self._floating.set_recording_preview(False)
         # Ensure live preview reverts cleanly if user clicked Cancel
         self._apply_theme_to_ui(theme_from_config(self._config), preview_pill=False)
         self._sync_floating_visibility()

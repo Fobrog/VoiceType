@@ -57,6 +57,7 @@ from voicetype.system.uninstall import format_size, get_cleanup_sizes
 from voicetype.ui.icons import make_app_icon, make_app_pixmap, make_line_icon, make_line_pixmap
 from voicetype.ui.theme import (
     DEFAULT_THEME_PRESET,
+    RECORDING_COLOR_PRESETS,
     THEME_PRESET_ORDER,
     THEME_PRESETS,
     ThemePalette,
@@ -69,6 +70,7 @@ from voicetype.ui.theme import (
 )
 from voicetype.ui.widgets import (
     ChevronComboBox,
+    ColorDotButton,
     SettingCard,
     SettingRow,
     SliderValueControl,
@@ -717,6 +719,7 @@ class SettingsDialog(FramelessDialog):
 
     config_saved = Signal(object)
     theme_preview_changed = Signal(object)
+    recording_preview_changed = Signal(object)
     hotkey_capture_changed = Signal(bool)
     uninstall_requested = Signal(bool, bool)
     check_updates_requested = Signal()
@@ -754,21 +757,33 @@ class SettingsDialog(FramelessDialog):
         self._font_scale: int = clamp_font_scale(getattr(config, "ui_font_scale", 100))
 
         init_theme = theme_from_config(config)
+        self._recording_follow_theme: bool = bool(getattr(config, "recording_follow_theme", False))
+        raw_rec = normalize_hex(getattr(config, "theme_recording", None), init_theme.recording)
         self._theme_preset: str = detect_matching_preset(
-            init_theme.accent, init_theme.bg, init_theme.text, init_theme.recording
+            init_theme.accent, init_theme.bg, init_theme.text, raw_rec
         )
         self._theme_colors: dict[str, str] = {
             "accent": init_theme.accent,
             "bg": init_theme.bg,
             "text": init_theme.text,
-            "recording": init_theme.recording,
+            "recording": raw_rec,
         }
+        self._recording_custom_explicit: bool = (
+            (not self._recording_follow_theme)
+            and self._theme_preset == "custom"
+            and any(
+                (init_theme.accent, init_theme.bg, init_theme.text)
+                == (p["accent"].upper(), p["bg"].upper(), p["text"].upper())
+                for p in THEME_PRESETS.values()
+            )
+        )
         self._theme: ThemePalette = init_theme
         self.setWindowIcon(make_app_icon(init_theme.accent, init_theme.accent_fg))
         self.set_chrome_theme(init_theme)
 
         self._color_btns: dict[str, QPushButton] = {}
         self._theme_cards: dict[str, ThemeSwatchCard] = {}
+        self._rec_color_dots: dict[str, ColorDotButton] = {}
         self._sound_chips: dict[str, QPushButton] = {}
         self._all_toggles: list[ToggleSwitch] = []
         self._all_combos: list[ChevronComboBox] = []
@@ -1229,7 +1244,7 @@ class SettingsDialog(FramelessDialog):
         self._theme_combo = self._new_combo(245)
         for val, label in theme_preset_choices(t):
             self._theme_combo.addItem(label, val)
-        self._select_combo_data(self._theme_combo, self._theme_preset)
+        self._select_combo_data(self._theme_combo, self._matching_base_preset())
         self._theme_combo.currentIndexChanged.connect(self._on_theme_preset_changed)
         self._reset_colors_btn = QPushButton(t("btn_reset_colors"))
         self._reset_colors_btn.setObjectName("PresetBtn")
@@ -1271,6 +1286,50 @@ class SettingsDialog(FramelessDialog):
             search_tags="custom hex color accent background",
         )
         lay.addWidget(theme_card)
+
+        # Dedicated Recording Color card (Red, Black, White, presets, custom picker, or Match theme!)
+        lay.addWidget(self._make_section_lbl(t("sec_rec_color")))
+        rec_card = self._new_card()
+
+        self._rec_follow_theme_cb = self._new_toggle(self._recording_follow_theme)
+        self._rec_follow_theme_cb.toggled.connect(self._on_recording_follow_toggled)
+        self._add_row(
+            1,
+            rec_card,
+            t("cb_rec_follow_theme"),
+            self._rec_follow_theme_cb,
+            subtitle=t("sub_rec_follow_theme"),
+            icon_name="sparkles",
+            search_tags="recording color match theme accent auto",
+        )
+
+        rec_palette_box = QWidget()
+        rec_palette_row = QHBoxLayout(rec_palette_box)
+        rec_palette_row.setContentsMargins(0, 0, 0, 0)
+        rec_palette_row.setSpacing(6)
+        for key, hex_val, lbl_key in RECORDING_COLOR_PRESETS:
+            dot = ColorDotButton(hex_val, tooltip=f"{t(lbl_key)} ({hex_val})")
+            dot.clicked.connect(lambda checked=False, h=hex_val: self.set_recording_color(h))
+            self._rec_color_dots[hex_val.upper()] = dot
+            rec_palette_row.addWidget(dot)
+
+        self._rec_custom_btn = QPushButton(t("btn_rec_custom_color"))
+        self._rec_custom_btn.setObjectName("PresetBtn")
+        self._rec_custom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._rec_custom_btn.clicked.connect(self._pick_recording_color)
+        rec_palette_row.addSpacing(4)
+        rec_palette_row.addWidget(self._rec_custom_btn)
+
+        self._add_row(
+            1,
+            rec_card,
+            t("lbl_rec_color_palette"),
+            rec_palette_box,
+            subtitle=t("sub_rec_color_palette"),
+            icon_name="mic",
+            search_tags="recording color red black white green blue purple amber pink custom",
+        )
+        lay.addWidget(rec_card)
 
         # Floating HUD card
         lay.addWidget(self._make_section_lbl(t("sec_hud").capitalize()))
@@ -2039,8 +2098,10 @@ class SettingsDialog(FramelessDialog):
             cb.apply_theme(th)
         for card in self._all_cards:
             card.apply_theme(th)
+        matched_base = self._matching_base_preset()
         for key, swatch in self._theme_cards.items():
-            swatch.set_selected(key == self._theme_preset, th)
+            swatch.set_selected(key == matched_base, th)
+        self._refresh_recording_color_dots()
         self._refresh_color_buttons()
 
     def _apply_font_scale(self, *, adjust_window: bool = False, old_scale: int = 100) -> None:
@@ -2068,6 +2129,41 @@ class SettingsDialog(FramelessDialog):
                 target_h = min(max(480, target_h), int(geo.height() * 0.88))
             self.resize(target_w, target_h)
 
+    def _matching_base_preset(self) -> str:
+        """Return matching built-in theme preset by (accent, bg, text) even when recording color is customized."""
+        cur = (
+            self._theme_colors["accent"].upper(),
+            self._theme_colors["bg"].upper(),
+            self._theme_colors["text"].upper(),
+        )
+        for key in THEME_PRESET_ORDER:
+            p = THEME_PRESETS[key]
+            if cur == (p["accent"].upper(), p["bg"].upper(), p["text"].upper()):
+                return key
+        return "custom"
+
+    def _refresh_recording_color_dots(self) -> None:
+        if not hasattr(self, "_rec_color_dots"):
+            return
+        cur_rec = self._theme.recording.upper()
+        follow = self._recording_follow_theme
+        matched_dot = False
+        for hex_val, dot in self._rec_color_dots.items():
+            is_sel = (not follow) and (hex_val == cur_rec)
+            dot.set_selected(is_sel, self._theme)
+            if is_sel:
+                matched_dot = True
+        if hasattr(self, "_rec_custom_btn"):
+            if not follow and not matched_dot:
+                fg = contrast_text(cur_rec)
+                self._rec_custom_btn.setStyleSheet(
+                    f"QPushButton {{ background-color: {cur_rec}; color: {fg}; "
+                    f"border: 1.5px solid {self._theme.accent}; border-radius: 7px; "
+                    f"padding: 4px 10px; font-weight: 600; }}"
+                )
+            else:
+                self._rec_custom_btn.setStyleSheet("")
+
     def _refresh_color_buttons(self) -> None:
         s = self._font_scale / 100.0
         pt = round(8.2 * s, 1)
@@ -2075,7 +2171,7 @@ class SettingsDialog(FramelessDialog):
         pad_h = max(7, int(round(9 * s)))
         border = self._theme.border_strong
         for key, btn in self._color_btns.items():
-            hex_col = self._theme_colors[key]
+            hex_col = self._theme.recording if (key == "recording" and self._recording_follow_theme) else self._theme_colors[key]
             fg_col = contrast_text(hex_col)
             btn.setToolTip(hex_col)
             btn.setStyleSheet(
@@ -2085,35 +2181,88 @@ class SettingsDialog(FramelessDialog):
                 f"QPushButton:hover {{ border: 2px solid {self._theme.accent}; }}"
             )
 
-    def _apply_live_theme(self, *, emit_preview: bool = True) -> None:
+    def _apply_live_theme(self, *, emit_preview: bool = True, preview_recording: bool = False) -> None:
         self._theme = resolve_theme(
             self._theme_preset,
             accent=self._theme_colors["accent"],
             bg=self._theme_colors["bg"],
             text=self._theme_colors["text"],
             recording=self._theme_colors["recording"],
+            recording_follow_theme=self._recording_follow_theme,
         )
         self.setStyleSheet(build_dark_style(self._font_scale, theme=self._theme))
         self._refresh_themed_widgets()
         if emit_preview:
-            self.theme_preview_changed.emit(self._theme)
+            if preview_recording:
+                self.recording_preview_changed.emit(self._theme)
+            else:
+                self.theme_preview_changed.emit(self._theme)
 
     def apply_theme_preset(self, preset_key: str) -> None:
         if preset_key not in THEME_PRESETS:
             return
         self._theme_preset = preset_key
         preset = THEME_PRESETS[preset_key]
-        for k in ("accent", "bg", "text", "recording"):
+        for k in ("accent", "bg", "text"):
             self._theme_colors[k] = preset[k].upper()
+        if not self._recording_follow_theme and not self._recording_custom_explicit:
+            self._theme_colors["recording"] = preset["recording"].upper()
         was_blocked = self._theme_combo.blockSignals(True)
         try:
             self._select_combo_data(self._theme_combo, preset_key)
         finally:
             self._theme_combo.blockSignals(was_blocked)
-        self._apply_live_theme(emit_preview=True)
+        self._apply_live_theme(emit_preview=True, preview_recording=False)
+
+    def set_recording_follow_theme(self, follow: bool) -> None:
+        self._recording_follow_theme = bool(follow)
+        if follow:
+            self._recording_custom_explicit = False
+        if hasattr(self, "_rec_follow_theme_cb"):
+            was_blocked = self._rec_follow_theme_cb.blockSignals(True)
+            try:
+                self._rec_follow_theme_cb.setChecked(self._recording_follow_theme)
+            finally:
+                self._rec_follow_theme_cb.blockSignals(was_blocked)
+        self._apply_live_theme(emit_preview=True, preview_recording=True)
+
+    def _on_recording_follow_toggled(self, checked: bool) -> None:
+        self.set_recording_follow_theme(checked)
+
+    def set_recording_color(self, hex_color: str) -> None:
+        self._recording_follow_theme = False
+        self._recording_custom_explicit = True
+        if hasattr(self, "_rec_follow_theme_cb"):
+            was_blocked = self._rec_follow_theme_cb.blockSignals(True)
+            try:
+                self._rec_follow_theme_cb.setChecked(False)
+            finally:
+                self._rec_follow_theme_cb.blockSignals(was_blocked)
+        self._theme_colors["recording"] = normalize_hex(hex_color, self._theme_colors["recording"])
+        self._theme_preset = detect_matching_preset(
+            self._theme_colors["accent"],
+            self._theme_colors["bg"],
+            self._theme_colors["text"],
+            self._theme_colors["recording"],
+        )
+        was_blocked = self._theme_combo.blockSignals(True)
+        try:
+            self._select_combo_data(self._theme_combo, self._matching_base_preset())
+        finally:
+            self._theme_combo.blockSignals(was_blocked)
+        self._apply_live_theme(emit_preview=True, preview_recording=True)
+
+    def _pick_recording_color(self) -> None:
+        initial = QColor(self._theme.recording)
+        chosen = QColorDialog.getColor(initial, self, t("dlg_pick_color", name=t("color_recording")))
+        if chosen.isValid():
+            self.set_recording_color(chosen.name().upper())
 
     def set_custom_color(self, key: str, hex_color: str) -> None:
         if key not in self._theme_colors:
+            return
+        if key == "recording":
+            self.set_recording_color(hex_color)
             return
         self._theme_colors[key] = normalize_hex(hex_color, self._theme_colors[key])
         self._theme_preset = detect_matching_preset(
@@ -2127,7 +2276,7 @@ class SettingsDialog(FramelessDialog):
             self._select_combo_data(self._theme_combo, self._theme_preset)
         finally:
             self._theme_combo.blockSignals(was_blocked)
-        self._apply_live_theme(emit_preview=True)
+        self._apply_live_theme(emit_preview=True, preview_recording=False)
 
     def _on_theme_preset_changed(self) -> None:
         key = self._theme_combo.currentData() or DEFAULT_THEME_PRESET
@@ -2135,12 +2284,21 @@ class SettingsDialog(FramelessDialog):
             self.apply_theme_preset(key)
 
     def _pick_custom_color(self, key: str, display_name: str) -> None:
-        initial = QColor(self._theme_colors[key])
+        initial = QColor(self._theme.recording if key == "recording" else self._theme_colors[key])
         chosen = QColorDialog.getColor(initial, self, t("dlg_pick_color", name=display_name))
         if chosen.isValid():
             self.set_custom_color(key, chosen.name().upper())
 
     def _reset_theme_colors(self) -> None:
+        self._recording_follow_theme = False
+        self._recording_custom_explicit = False
+        if hasattr(self, "_rec_follow_theme_cb"):
+            was_blocked = self._rec_follow_theme_cb.blockSignals(True)
+            try:
+                self._rec_follow_theme_cb.setChecked(False)
+            finally:
+                self._rec_follow_theme_cb.blockSignals(was_blocked)
+        self._theme_colors["recording"] = THEME_PRESETS[DEFAULT_THEME_PRESET]["recording"].upper()
         self.apply_theme_preset(DEFAULT_THEME_PRESET)
 
     def wheelEvent(self, event) -> None:
@@ -2512,6 +2670,7 @@ class SettingsDialog(FramelessDialog):
         self._config.theme_bg = self._theme_colors["bg"]
         self._config.theme_text = self._theme_colors["text"]
         self._config.theme_recording = self._theme_colors["recording"]
+        self._config.recording_follow_theme = self._recording_follow_theme
         self._config.settings_width = int(self.width())
         self._config.settings_height = int(self.height())
         self._config.input_device = dev_idx
