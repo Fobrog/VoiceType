@@ -22,6 +22,12 @@ from voicetype.i18n import resolve_priority_language, t
 
 log = logging.getLogger("voicetype.onnx_asr")
 
+# Telegram TinyASR (Zipformer + TDT/RNN-T) emits tokens with ~0.6-0.85s lag after audio onset/offset.
+# Padding chunks with clean leading/trailing silence gives short utterances the full emission runway.
+_TINYASR_LEAD_PAD_SAMPLES = int(0.25 * 16000)   # 250 ms
+_TINYASR_TRAIL_PAD_SAMPLES = int(0.80 * 16000)  # 800 ms
+_TINYASR_FALLBACK_FIRST_BLANK_PENALTY = 2.0
+
 
 @dataclass(frozen=True)
 class OnnxAsrSpec:
@@ -478,6 +484,131 @@ class OnnxAsrEngine:
             on_progress(t("prog_ready"), 100, "")
         return spec.quantization.upper()
 
+    @staticmethod
+    def _supports_tinyasr_direct_decode(adapter: object) -> bool:
+        asr = getattr(adapter, "asr", None)
+        return (
+            asr is not None
+            and hasattr(asr, "_preprocessor")
+            and hasattr(asr, "_encode")
+            and hasattr(asr, "_decode")
+            and hasattr(asr, "_create_state")
+            and hasattr(asr, "_blank_idx")
+            and hasattr(asr, "_vocab")
+            and hasattr(asr, "_max_tokens_per_step")
+            and isinstance(getattr(asr, "config", None), dict)
+            and isinstance(asr.config.get("language_slots"), dict)
+        )
+
+    @staticmethod
+    def _prepare_tinyasr_waveform(chunk: np.ndarray) -> np.ndarray:
+        """Remove DC bias and add leading/trailing zero silence runway for TinyASR."""
+        w = np.asarray(chunk, dtype=np.float32)
+        if w.size == 0:
+            return w
+        mean = float(np.mean(w))
+        if abs(mean) > 0.001:
+            w = w - mean
+        return np.pad(
+            w,
+            (_TINYASR_LEAD_PAD_SAMPLES, _TINYASR_TRAIL_PAD_SAMPLES),
+            mode="constant",
+        ).astype(np.float32, copy=False)
+
+    @staticmethod
+    def _decode_tinyasr_encoder_out(
+        asr,
+        encoder_out: np.ndarray,
+        length: int,
+        language_id: int,
+        *,
+        first_blank_penalty: float = 0.0,
+    ) -> str:
+        """Decode TinyASR TDT/RNN-T frames without skipping across speech onset or emitting leading EOU."""
+        if length <= 0:
+            return ""
+        blank_idx = int(asr._blank_idx)
+        raw_eou = asr.config.get("eou_idx")
+        eou_idx = int(raw_eou) if isinstance(raw_eou, int) and raw_eou >= 0 else -1
+        limit = max(1, int(asr._max_tokens_per_step))
+
+        state = asr._create_state(language_id=language_id)
+        tokens: list[int] = []
+        pos = 0
+        emitted = 0
+
+        while pos < length:
+            frame = encoder_out[0, pos][None, :]
+            logits, durations, next_states = asr._decode([tokens], [state], frame)
+            lg = logits[0]
+            raw_pred = int(lg.argmax())
+            if not tokens and (eou_idx >= 0 or first_blank_penalty > 0.0):
+                lg = lg.copy()
+                if 0 <= eou_idx < lg.shape[0]:
+                    # Never emit End-Of-Utterance before any real speech token (poisons LSTM state)
+                    lg[eou_idx] = -np.inf
+                if first_blank_penalty > 0.0:
+                    lg[blank_idx] -= first_blank_penalty
+                pred = int(lg.argmax())
+            else:
+                pred = raw_pred
+
+            step = durations[0] if durations is not None else 0
+            flipped = first_blank_penalty > 0.0 and raw_pred == blank_idx and pred != blank_idx
+            if pred != blank_idx:
+                state = next_states[0]
+                tokens.append(pred)
+                emitted += 1
+
+            if flipped:
+                # When blank penalty flipped the first emission from blank -> speech, advance by 1
+                # instead of using the blank-masked TDT duration (which can jump 4 frames over token #2).
+                pos += 1
+                emitted = 0
+            elif step or pred == blank_idx or emitted == limit:
+                if pred == blank_idx and not tokens:
+                    # Before the first token emits, step 1 frame at a time so TDT blank durations
+                    # (often 4 frames = 160 ms) never leap clean over a narrow speech-onset window.
+                    pos += 1
+                else:
+                    pos += step or 1
+                emitted = 0
+
+        pieces = [asr._vocab[i] for i in tokens if i != eou_idx]
+        return "".join(pieces).strip()
+
+    def _recognize_tinyasr_chunk(self, chunk: np.ndarray, lang_code: Optional[str]) -> str:
+        asr = self._adapter.asr
+        slots = asr.config.get("language_slots") or {}
+        code = (lang_code or self._spec.default_lang or "").strip().lower()
+        if code not in slots:
+            padded = self._prepare_tinyasr_waveform(chunk)
+            kw: dict = {"sample_rate": 16000}
+            if lang_code:
+                kw["language"] = lang_code
+            return str(self._adapter.recognize(padded, **kw) or "").strip()
+
+        language_id = int(slots[code])
+        padded = self._prepare_tinyasr_waveform(chunk)
+        wf = padded[None, :]
+        wl = np.array([padded.shape[0]], dtype=np.int64)
+        feats, flens = asr._preprocessor(wf, wl)
+        enc, elens = asr._encode(feats, flens, language_id=language_id)
+        length = min(int(elens[0]), int(enc.shape[1]))
+
+        text = self._decode_tinyasr_encoder_out(asr, enc, length, language_id, first_blank_penalty=0.0)
+        if not text:
+            # Reuse already-computed encoder features (<5 ms) with a gentle first-token blank penalty
+            # to unstick marginal short/quiet utterances while keeping silence/noise at zero hallucinations.
+            text = self._decode_tinyasr_encoder_out(
+                asr,
+                enc,
+                length,
+                language_id,
+                first_blank_penalty=_TINYASR_FALLBACK_FIRST_BLANK_PENALTY,
+            )
+        return text
+
     def transcribe(
         self,
         audio_16k: np.ndarray,
@@ -496,21 +627,39 @@ class OnnxAsrEngine:
             language=language,
             priority_language=priority_language,
         )
+        if wav.size == 0:
+            return "", (resolved_lang or self._spec.default_lang)
+
+        use_tinyasr_direct = (
+            self._spec.onnx_asr_name == "tinyasr"
+            and self._supports_tinyasr_direct_decode(self._adapter)
+        )
         recognize_kw: dict = {"sample_rate": 16000}
         if resolved_lang:
             recognize_kw["language"] = resolved_lang
 
-        # Split long recordings cleanly into model-friendly chunks
+        def _run_chunk(chunk: np.ndarray) -> str:
+            if use_tinyasr_direct:
+                return self._recognize_tinyasr_chunk(chunk, resolved_lang)
+            return str(self._adapter.recognize(chunk, **recognize_kw) or "").strip()
+
+        # Split long recordings cleanly into model-friendly chunks (respecting TinyASR pad budget)
         max_chunk = max(15, int(self._spec.max_chunk_sec)) * 16000
+        if use_tinyasr_direct:
+            max_samples = int(self._adapter.asr.config.get("max_audio_samples") or 640_000)
+            pad_total = _TINYASR_LEAD_PAD_SAMPLES + _TINYASR_TRAIL_PAD_SAMPLES
+            if max_samples > pad_total + 16000:
+                max_chunk = min(max_chunk, max_samples - pad_total)
+
         if wav.shape[0] <= max_chunk:
-            out = str(self._adapter.recognize(wav, **recognize_kw) or "").strip()
+            out = _run_chunk(wav)
         else:
             parts = []
             for start in range(0, wav.shape[0], max_chunk):
                 chunk = wav[start : start + max_chunk]
                 if chunk.shape[0] < 1600:
                     continue
-                seg = str(self._adapter.recognize(chunk, **recognize_kw) or "").strip()
+                seg = _run_chunk(chunk)
                 if seg:
                     parts.append(seg)
             out = " ".join(parts)

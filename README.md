@@ -78,7 +78,7 @@
 
 ### 🧠 Speech Models (Telegram TinyASR, GigaAM v4/v3, Parakeet v3 & Whisper)
 
-You can switch between **15 built-in models** anytime in **Settings → General**, check their downloaded status, and download or remove models with one click *(language-specific models are automatically filtered by your interface or selected speech language)*:
+You can switch between **15 built-in models** anytime in **Settings → General**, see at a glance which models are already downloaded right inside the model dropdown (green check badge vs download icon + installed count), and download or remove models with one click *(language-specific models are automatically filtered by your interface or selected speech language)*:
 
 | Model | Download Size | Speed | Best For |
 | :--- | :---: | :---: | :--- |
@@ -184,7 +184,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 ### 🧠 Модели распознавания (Telegram TinyASR, GigaAM v4/v3, Parakeet v3 и Whisper)
 
-В **Настройках → Основные** доступно **15 моделей** на выбор — прямо рядом с выбором модели видно, скачана ли она, есть кнопка **«Скачать»** с прогресс-баром и кнопка удаления *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
+В **Настройках → Основные** доступно **15 моделей** на выбор — прямо в выпадающем списке сразу видно, какие модели уже скачаны (зелёный значок и бейдж **«Скачана»** против значка загрузки), показан счётчик скачанных моделей, есть кнопка **«Скачать»** с прогресс-баром и кнопка удаления *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
 
 | Модель | Размер | Скорость | Кому подходит |
 | :--- | :---: | :---: | :--- |

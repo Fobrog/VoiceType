@@ -9,6 +9,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional
 
 import numpy as np
@@ -61,10 +62,14 @@ def extract_speech_audio(audio: np.ndarray) -> np.ndarray:
     """Run Silero VAD once on CPU and return concatenated speech frames (or empty array)."""
     if audio.size < 3200:
         return np.zeros((0,), dtype=np.float32)
-    chunks = get_speech_timestamps(audio, vad_options=_VAD_OPTIONS)
+    wav = np.asarray(audio, dtype=np.float32)
+    mean = float(np.mean(wav))
+    if abs(mean) > 0.001:
+        wav = wav - mean
+    chunks = get_speech_timestamps(wav, vad_options=_VAD_OPTIONS)
     if not chunks:
         return np.zeros((0,), dtype=np.float32)
-    audio_chunks, _ = collect_chunks(audio, chunks)
+    audio_chunks, _ = collect_chunks(wav, chunks)
     if not audio_chunks:
         return np.zeros((0,), dtype=np.float32)
     merged = np.concatenate(audio_chunks, axis=0).astype(np.float32, copy=False)
@@ -126,14 +131,28 @@ def _clean_text(text: str, audio_rms: float, *, vad_confirmed: bool = False) -> 
 
 
 def _normalize_quiet_speech(audio: np.ndarray) -> np.ndarray:
-    """Gently boost low-gain / soft-spoken speech without amplifying pure digital silence."""
+    """Gently boost low-gain / soft-spoken speech without being fooled by isolated keystroke spikes."""
     if audio.size == 0:
         return audio
-    peak = float(np.max(np.abs(audio)))
-    if 0.0008 <= peak < 0.18:
-        gain = min(10.0, 0.25 / peak)
-        return np.clip(audio * gain, -1.0, 1.0).astype(np.float32, copy=False)
-    return audio
+    wav = np.asarray(audio, dtype=np.float32)
+    mean = float(np.mean(wav))
+    if abs(mean) > 0.001:
+        wav = wav - mean
+    rms = float(np.sqrt(np.mean(wav * wav)))
+    peak = float(np.max(np.abs(wav)))
+    if rms < 0.0003 and peak < 0.0008:
+        return wav
+    # Use 99th-percentile amplitude so brief mechanical key clicks don't prevent boosting quiet voice
+    p99 = float(np.percentile(np.abs(wav), 99.0))
+    ref_peak = p99 if p99 >= 0.0008 else peak
+    if rms < 0.045 or ref_peak < 0.18:
+        gain_rms = (0.06 / rms) if rms >= 0.0003 else 1.0
+        gain_p99_min = (0.25 / ref_peak) if ref_peak >= 0.0008 else 1.0
+        gain_p99_cap = (0.48 / ref_peak) if ref_peak >= 0.0008 else 12.0
+        gain = min(12.0, gain_p99_cap, max(gain_rms, gain_p99_min))
+        if gain > 1.15:
+            return np.clip(wav * gain, -1.0, 1.0).astype(np.float32, copy=False)
+    return wav
 
 
 def choose_fallback_language(
@@ -224,42 +243,92 @@ def get_model_approx_size_mb(model_size: str) -> int:
     return APPROX_MODEL_SIZE_MB.get(key, 500)
 
 
-def _find_cached_whisper_dir(model_size: str, download_root: Optional[str] = None) -> Optional[Path]:
-    """Return local cached directory for a CTranslate2 Whisper model if already downloaded, else None."""
-    repo_id, subfolder = _resolve_model_repo(model_size)
-    patterns = (
-        [f"{subfolder}/{p}" for p in _WHISPER_ALLOW_PATTERNS]
-        if subfolder
-        else _WHISPER_ALLOW_PATTERNS
-    )
-    roots: list[Optional[str]] = []
+def _hf_cache_roots(download_root: Optional[str] = None) -> list[Path]:
+    """Return deduplicated local Hugging Face cache roots to inspect for Whisper models."""
+    candidates: list[Path] = []
     if download_root is not None:
-        roots.append(download_root)
+        base = Path(download_root)
+        candidates.extend([base, base / "hub"])
     else:
         if IS_FROZEN:
-            roots.append(str(MODELS_DIR))
+            candidates.extend([MODELS_DIR, MODELS_DIR / "hub"])
         else:
-            roots.append(None)
+            hf_hub_cache = os.environ.get("HF_HUB_CACHE")
+            if hf_hub_cache:
+                candidates.append(Path(hf_hub_cache))
+            else:
+                hf_home = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface"))
+                candidates.append(hf_home / "hub")
             if MODELS_DIR.is_dir():
-                roots.append(str(MODELS_DIR))
+                candidates.extend([MODELS_DIR, MODELS_DIR / "hub"])
 
-    for root in roots:
-        try:
-            if subfolder is None and model_size not in CUSTOM_MODEL_REPOS:
-                cached = _fw_download_model(model_size, local_files_only=True, cache_dir=root)
-                if cached and os.path.isfile(os.path.join(cached, "model.bin")):
-                    return Path(cached)
-            elif repo_id:
-                kw: dict = {"allow_patterns": patterns, "local_files_only": True}
-                if root is not None:
-                    kw["cache_dir"] = root
-                cached = huggingface_hub.snapshot_download(repo_id, **kw)
-                if cached:
-                    cand = os.path.join(cached, subfolder) if subfolder else cached
-                    if os.path.isfile(os.path.join(cand, "model.bin")):
-                        return Path(cand)
-        except Exception:
+    seen: set[str] = set()
+    unique: list[Path] = []
+    for p in candidates:
+        key = os.path.normcase(str(p))
+        if key not in seen:
+            seen.add(key)
+            unique.append(p)
+    return unique
+
+
+def _has_valid_whisper_bin(directory: Path) -> bool:
+    model_bin = directory / "model.bin"
+    try:
+        return model_bin.is_file() and model_bin.stat().st_size > 0
+    except OSError:
+        return False
+
+
+def _find_cached_whisper_dir(model_size: str, download_root: Optional[str] = None) -> Optional[Path]:
+    """Return local cached directory for a CTranslate2 Whisper model if already downloaded, else None.
+
+    Uses direct filesystem lookup across HF Hub cache & local MODELS_DIR so checking all
+    catalog models completes in <2 ms without triggering lazy HF Hub imports or network I/O.
+    """
+    repo_id, subfolder = _resolve_model_repo(model_size)
+    if not repo_id:
+        return None
+
+    folder_name = "models--" + repo_id.replace("/", "--")
+    for base in _hf_cache_roots(download_root):
+        if not base.is_dir():
             continue
+
+        # Direct unpacked model folder (e.g. MODELS_DIR / <model_size> / model.bin)
+        direct_dir = base / model_size
+        direct_cand = (direct_dir / subfolder) if subfolder else direct_dir
+        if _has_valid_whisper_bin(direct_cand):
+            return direct_cand
+
+        repo_dir = base / folder_name
+        snapshots_dir = repo_dir / "snapshots"
+        if not snapshots_dir.is_dir():
+            continue
+
+        # Prefer the active main ref snapshot if present
+        ref_main = repo_dir / "refs" / "main"
+        if ref_main.is_file():
+            try:
+                rev = ref_main.read_text(encoding="utf-8").strip()
+                if rev:
+                    snap = snapshots_dir / rev
+                    cand = (snap / subfolder) if subfolder else snap
+                    if _has_valid_whisper_bin(cand):
+                        return cand
+            except OSError:
+                pass
+
+        # Fallback: inspect any cached snapshot directory (newest mtime first)
+        try:
+            snaps = [d for d in snapshots_dir.iterdir() if d.is_dir()]
+            snaps.sort(key=lambda d: d.stat().st_mtime, reverse=True)
+        except OSError:
+            snaps = []
+        for snap in snaps:
+            cand = (snap / subfolder) if subfolder else snap
+            if _has_valid_whisper_bin(cand):
+                return cand
     return None
 
 
@@ -306,6 +375,9 @@ def delete_single_model(model_size: str) -> bool:
     if MODELS_DIR.is_dir():
         roots.append(MODELS_DIR)
         roots.append(MODELS_DIR / "hub")
+    hf_hub_cache = os.environ.get("HF_HUB_CACHE")
+    if hf_hub_cache:
+        roots.append(Path(hf_hub_cache))
     hf_home = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface"))
     roots.append(hf_home / "hub")
 
@@ -355,20 +427,74 @@ def _make_hf_progress_tqdm_class(
         def __init__(self, *args, **kwargs):
             kwargs.pop("name", None)
             unit = kwargs.get("unit", "it")
-            desc = kwargs.get("desc", "")
+            desc = kwargs.get("desc", "") or ""
             total = kwargs.get("total", None)
             initial = kwargs.get("initial", 0) or 0
+            unit_scale = kwargs.get("unit_scale", False)
+            unit_divisor = kwargs.get("unit_divisor", 1000)
+            bar_format = kwargs.get("bar_format", None)
+            postfix = kwargs.get("postfix", None)
+            ncols = kwargs.get("ncols", None)
+            nrows = kwargs.get("nrows", None)
+            ascii_val = kwargs.get("ascii", None)
+            colour = kwargs.get("colour", None)
             kwargs["disable"] = True
             super().__init__(*args, **kwargs)
-            # tqdm(disable=True) skips setting unit/desc/n updates; track them explicitly
+            # tqdm(disable=True) returns early before initializing display/rate attributes;
+            # populate them explicitly so huggingface_hub Xet (`bar.format_dict`, `set_postfix_str`) never fails.
             self.unit = unit
             self.desc = desc
             if total is not None:
                 self.total = total
+            self.initial = initial
             self.n = initial
+            self.unit_scale = unit_scale
+            self.unit_divisor = unit_divisor
+            self.bar_format = bar_format
+            self.postfix = postfix
+            self.ncols = ncols
+            self.nrows = nrows
+            self.dynamic_ncols = False
+            self.ascii = ascii_val
+            self.colour = colour
+            self._time = time.monotonic
+            self.start_t = self._time()
             if self.unit == "B":
                 with lock:
                     byte_bars.append(self)
+
+        @property
+        def format_dict(self):
+            elapsed = max(0.0, self._time() - self.start_t)
+            done_delta = max(0, (self.n or 0) - (self.initial or 0))
+            rate = (done_delta / elapsed) if elapsed > 0.0 and done_delta > 0 else None
+            return {
+                "n": self.n,
+                "total": self.total,
+                "elapsed": elapsed,
+                "ncols": self.ncols,
+                "nrows": self.nrows,
+                "prefix": self.desc,
+                "ascii": self.ascii,
+                "unit": self.unit,
+                "unit_scale": self.unit_scale,
+                "rate": rate,
+                "bar_format": self.bar_format,
+                "postfix": self.postfix,
+                "unit_divisor": self.unit_divisor,
+                "initial": self.initial,
+                "colour": self.colour,
+            }
+
+        def set_postfix_str(self, s="", refresh=True):
+            self.postfix = str(s)
+            if refresh and self.unit == "B":
+                _emit_best()
+
+        def set_description(self, desc=None, refresh=True):
+            self.desc = (desc + ": ") if desc else ""
+            if refresh and self.unit == "B":
+                _emit_best()
 
         def update(self, n=1):
             if n:
@@ -387,6 +513,7 @@ def _make_hf_progress_tqdm_class(
                 _emit_best(force=True)
             super().close()
 
+    _SilentProgressTqdm.set_lock(threading.RLock())
     return _SilentProgressTqdm
 
 
@@ -826,8 +953,22 @@ class WhisperTranscriber:
                     language=lang_mode,
                     priority_language=priority_language,
                 )
-                elapsed = time.perf_counter() - t0
                 cleaned = _clean_text(raw_text, speech_rms, vad_confirmed=True)
+                # Fallback: if VAD-trimmed audio yielded empty ONNX output, retry once on
+                # normalized raw audio (preserves natural onset/tail silence & consonants).
+                if not cleaned and audio.size > speech_audio.size and audio_sec <= 35.0:
+                    raw_for_model = _normalize_quiet_speech(audio)
+                    fb_text, fb_lang = onnx_eng.transcribe(
+                        raw_for_model,
+                        language=lang_mode,
+                        priority_language=priority_language,
+                    )
+                    fb_cleaned = _clean_text(fb_text, max(speech_rms, rms), vad_confirmed=True)
+                    if fb_cleaned:
+                        raw_text = fb_text
+                        cleaned = fb_cleaned
+                        default_lang = fb_lang or default_lang
+                elapsed = time.perf_counter() - t0
                 if not cleaned:
                     log.info(
                         "ONNX transcription empty (audio=%.2fs, speech=%.2fs, sp_rms=%.5f, raw_chars=%d)",

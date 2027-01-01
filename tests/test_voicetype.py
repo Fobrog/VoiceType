@@ -315,6 +315,246 @@ class TestSpeech(unittest.TestCase):
         self.assertTrue(transcriber.unload())
         self.assertIsNone(transcriber._model)
 
+    def test_tinyasr_direct_decode_padding_onset_eou_penalty_and_raw_fallback(self) -> None:
+        from voicetype.core.onnx_asr_engine import (
+            ONNX_ASR_MODELS,
+            OnnxAsrEngine,
+            _TINYASR_LEAD_PAD_SAMPLES,
+            _TINYASR_TRAIL_PAD_SAMPLES,
+        )
+        from voicetype.core.speech import _normalize_quiet_speech
+
+        # 1. _prepare_tinyasr_waveform: strips DC bias and adds exact leading/trailing zero silence runway
+        self.assertEqual(OnnxAsrEngine._prepare_tinyasr_waveform(np.zeros((0,), dtype=np.float32)).size, 0)
+        dc_shifted = np.full((1600,), 0.05, dtype=np.float32) + np.sin(np.linspace(0, 10, 1600, dtype=np.float32)) * 0.02
+        padded = OnnxAsrEngine._prepare_tinyasr_waveform(dc_shifted)
+        self.assertEqual(padded.dtype, np.float32)
+        self.assertEqual(padded.shape[0], 1600 + _TINYASR_LEAD_PAD_SAMPLES + _TINYASR_TRAIL_PAD_SAMPLES)
+        self.assertTrue(np.all(padded[:_TINYASR_LEAD_PAD_SAMPLES] == 0.0))
+        self.assertTrue(np.all(padded[-_TINYASR_TRAIL_PAD_SAMPLES:] == 0.0))
+        core_slice = padded[_TINYASR_LEAD_PAD_SAMPLES : _TINYASR_LEAD_PAD_SAMPLES + 1600]
+        self.assertLess(abs(float(np.mean(core_slice))), 1e-4)
+
+        # 2. _normalize_quiet_speech: boosts quiet voice even with a sharp mechanical keystroke spike & DC offset
+        rng = np.random.default_rng(7)
+        t_axis = np.arange(32000, dtype=np.float32) / 16000.0
+        quiet_voice = (0.0113 * np.sin(2.0 * np.pi * 220.0 * t_axis) + rng.normal(0.0, 0.002, 32000)).astype(np.float32)
+        quiet_with_spike_dc = quiet_voice.copy() + 0.04
+        quiet_with_spike_dc[120:145] = 0.35  # brief keystroke click (< 0.1% of samples)
+        normed = _normalize_quiet_speech(quiet_with_spike_dc)
+        self.assertLess(abs(float(np.mean(normed))), 0.005)
+        self.assertGreater(float(np.sqrt(np.mean(normed * normed))), 0.045)
+        self.assertLessEqual(float(np.max(np.abs(normed))), 1.0)
+        # Pure silence & pure DC must remain unamplified near zero
+        self.assertLess(float(np.max(np.abs(_normalize_quiet_speech(np.zeros((8000,), dtype=np.float32))))), 1e-6)
+        self.assertLess(float(np.max(np.abs(_normalize_quiet_speech(np.full((8000,), 0.05, dtype=np.float32))))), 1e-5)
+
+        # 3. _decode_tinyasr_encoder_out & _recognize_tinyasr_chunk:
+        #    (a) blank dur=4 before first token must step pos += 1 (not leap over onset at pos=1)
+        #    (b) leading <EOU> (eou_idx=12) on empty state must be masked, while trailing <EOU> is stripped
+        #    (c) pass-2 first_blank_penalty=2.0 reuses cached encoder_out and advances pos += 1 on flip
+        class FakeTinyAsr:
+            def __init__(self, frame_table: dict[int, tuple[list[float], int]]):
+                self._blank_idx = 0
+                self._max_tokens_per_step = 4
+                self._vocab = {0: "", 1: " Привет", 2: " мир", 12: "<eou>"}
+                self.config = {
+                    "eou_idx": 12,
+                    "language_slots": {"ru": 0, "en": 1, "uk": 2},
+                    "max_audio_samples": 640_000,
+                }
+                self._frame_table = frame_table
+                self.encode_calls = 0
+
+            def _preprocessor(self_inner, wf, wl):
+                return wf, wl
+
+            def _encode(self_inner, feats, flens, *, language_id):
+                self_inner.encode_calls += 1
+                n_frames = len(self_inner._frame_table)
+                enc = np.arange(n_frames, dtype=np.float32).reshape(1, n_frames, 1)
+                return enc, np.array([n_frames], dtype=np.int64)
+
+            def _create_state(self_inner, *, language_id):
+                return {"lang": language_id, "step": 0}
+
+            def _decode(self_inner, token_batches, states, frame):
+                pos = int(frame[0, 0])
+                entry = self_inner._frame_table[pos]
+                vec, dur = entry(token_batches[0]) if callable(entry) else entry
+                logits = np.full((1, 13), -5.0, dtype=np.float32)
+                for idx, val in vec:
+                    logits[0, idx] = val
+                next_state = {"lang": states[0]["lang"], "step": states[0]["step"] + 1}
+                return logits, [dur], [next_state]
+
+        # (a) Blank dur=4 at pos=0 must not jump over pos=1 speech onset
+        asr_onset = FakeTinyAsr(
+            {
+                0: ([(0, 5.0), (1, -1.0)], 4),  # blank with dur=4
+                1: ([(1, 4.0), (0, 0.5)], 1),   # onset token ' Привет'
+                2: ([(2, 4.0), (0, 0.5)], 1),   # token ' мир'
+                3: ([(0, 5.0)], 1),
+            }
+        )
+        enc_a, lens_a = asr_onset._encode(None, None, language_id=0)
+        self.assertEqual(OnnxAsrEngine._decode_tinyasr_encoder_out(asr_onset, enc_a, int(lens_a[0]), 0), "Привет мир")
+
+        # (b) Premature <EOU> on empty state at pos=0 is masked; trailing <EOU> at pos=2 is stripped
+        asr_eou = FakeTinyAsr(
+            {
+                0: ([(12, 8.0), (0, 2.0), (1, -1.0)], 1),  # premature EOU -> masked -> blank
+                1: ([(1, 4.0), (0, 0.5)], 1),              # real speech token ' Привет'
+                2: ([(12, 8.0), (0, 0.5)], 1),             # trailing EOU -> allowed & stripped
+            }
+        )
+        enc_b, lens_b = asr_eou._encode(None, None, language_id=0)
+        self.assertEqual(OnnxAsrEngine._decode_tinyasr_encoder_out(asr_eou, enc_b, int(lens_b[0]), 0), "Привет")
+
+        # (c) Marginal onset (blank=1.0, token1=0.2) -> pass 1 empty (pos=2 stays blank while LSTM state is empty),
+        #     pass 2 with first_blank_penalty=2.0 flips pos=1 from blank (dur=4!) to token1, advances pos += 1
+        #     (catching token2 at pos=2 once LSTM has token1), and only runs encoder once.
+        asr_pen = FakeTinyAsr(
+            {
+                0: ([(0, 6.0)], 4),
+                1: ([(0, 1.0), (1, 0.2)], 4),  # flipped by penalty=2.0 -> blank becomes -1.0 < 0.2; must step +1, not +4!
+                2: lambda toks: (([(2, 4.0), (0, 0.5)], 1) if toks else ([(0, 6.0)], 1)),
+                3: ([(0, 6.0)], 1),
+            }
+        )
+        eng = OnnxAsrEngine()
+        eng._spec = ONNX_ASR_MODELS["tinyasr-en-ru-uk"]
+        eng._adapter = types.SimpleNamespace(asr=asr_pen, recognize=lambda *a, **kw: "")
+        self.assertTrue(OnnxAsrEngine._supports_tinyasr_direct_decode(eng._adapter))
+        txt_pen, lang_pen = eng.transcribe(np.ones((8000,), dtype=np.float32) * 0.05, language="auto", priority_language="ru")
+        self.assertEqual(txt_pen, "Привет мир")
+        self.assertEqual(lang_pen, "ru")
+        self.assertEqual(asr_pen.encode_calls, 1)
+
+        # (d) Chunking respects TinyASR max_audio_samples minus padding budget
+        asr_pen.config["max_audio_samples"] = _TINYASR_LEAD_PAD_SAMPLES + _TINYASR_TRAIL_PAD_SAMPLES + 32000
+        asr_pen.encode_calls = 0
+        long_txt, _ = eng.transcribe(np.ones((70000,), dtype=np.float32) * 0.05, language="ru")
+        self.assertGreaterEqual(asr_pen.encode_calls, 2)
+        self.assertIn("Привет мир", long_txt)
+
+        # 4. WhisperTranscriber raw-audio fallback when VAD-trimmed audio yields empty ONNX output
+        transcriber = WhisperTranscriber()
+        seen_lengths: list[int] = []
+
+        class FakeOnnx:
+            is_loaded = True
+
+            def transcribe(self_inner, audio_16k, **kw):
+                seen_lengths.append(audio_16k.shape[0])
+                if audio_16k.shape[0] <= 16000:
+                    return "", "ru"
+                return "Переделай название папок", "ru"
+
+        transcriber._onnx = FakeOnnx()
+        raw_wav = np.sin(np.linspace(0, 60, 40000, dtype=np.float32)) * 0.01
+        trimmed_wav = raw_wav[:16000].copy()
+        with patch("voicetype.core.speech.extract_speech_audio", return_value=trimmed_wav):
+            res = transcriber.transcribe(raw_wav, language="auto", priority_language="ru")
+        self.assertEqual(seen_lengths, [16000, 40000])
+        self.assertEqual(res.text, "Переделай название папок")
+        self.assertEqual(res.language, "ru")
+
+    def test_hf_progress_tqdm_xet_format_dict_and_direct_disk_cache_lookup(self) -> None:
+        import logging
+        import time as _time
+        from huggingface_hub.utils._xet_progress_reporting import (
+            XET_BYTES_BAR_FORMAT,
+            XET_TRANSFER_BAR_FORMAT,
+            XetDownloadProgressReporter,
+            _finish_transfer_bar,
+            _set_aggregate_rate_postfix,
+            _update_transfer_bar,
+        )
+        from huggingface_hub.utils.tqdm import _create_progress_bar
+        from voicetype.core.speech import _find_cached_whisper_dir
+
+        # 1. _SilentProgressTqdm exposes dynamic_ncols, ncols, format_dict, set_postfix_str & works with HF Xet
+        events: list[tuple[str, int, str]] = []
+        tqdm_cls = _make_hf_progress_tqdm_class(
+            "Downloading turbo...",
+            lambda stg, pct, det: events.append((stg, pct, det)),
+        )
+        transfer_bar = _create_progress_bar(
+            cls=tqdm_cls,
+            log_level=logging.INFO,
+            name="huggingface_hub.snapshot_download.transfer",
+            desc="Downloading bytes",
+            total=0,
+            initial=0,
+            unit="B",
+            unit_scale=True,
+            bar_format=XET_TRANSFER_BAR_FORMAT,
+        )
+        reconstruct_bar = _create_progress_bar(
+            cls=tqdm_cls,
+            log_level=logging.INFO,
+            name="huggingface_hub.snapshot_download",
+            desc="Reconstructing (incomplete total...)",
+            total=0,
+            initial=0,
+            unit="B",
+            unit_scale=True,
+            bar_format=XET_BYTES_BAR_FORMAT,
+        )
+        self.assertFalse(reconstruct_bar.dynamic_ncols)
+        self.assertIn("rate", reconstruct_bar.format_dict)
+        reconstruct_bar.total += 10_000_000
+        transfer_bar.total += 10_000_000
+        reconstruct_bar.refresh()
+        _time.sleep(0.01)
+        reconstruct_bar.update(3_000_000)
+        _update_transfer_bar(transfer_bar, 3_000_000)
+        _set_aggregate_rate_postfix(reconstruct_bar)
+        _set_aggregate_rate_postfix(transfer_bar)
+        self.assertIsNotNone(reconstruct_bar.format_dict["rate"])
+        self.assertIn("B/s", str(reconstruct_bar.postfix))
+        _finish_transfer_bar(transfer_bar)
+        transfer_bar.set_description_str("Download complete")
+        reconstruct_bar.set_description("Reconstruction complete")
+        reconstruct_bar.close()
+        transfer_bar.close()
+
+        with XetDownloadProgressReporter(
+            reconstruction_desc="Reconstructing",
+            total=5_000_000,
+            log_level=logging.INFO,
+            name="test.xet",
+            tqdm_class=tqdm_cls,
+        ) as rep:
+            rep.update_progress(
+                types.SimpleNamespace(
+                    total_bytes=5_000_000,
+                    total_bytes_completed=2_500_000,
+                    total_bytes_completion_rate=5_000_000.0,
+                    total_transfer_bytes_completed=2_000_000,
+                    total_transfer_bytes_completion_rate=4_000_000.0,
+                )
+            )
+        self.assertTrue(any(e[1] == 30 for e in events))
+
+        # 2. Fast direct-disk _find_cached_whisper_dir detects HF Hub snapshot without touching HF Hub API
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            repo_dir = td_path / "hub" / "models--Systran--faster-whisper-small"
+            snap_dir = repo_dir / "snapshots" / "abc12345"
+            snap_dir.mkdir(parents=True)
+            (repo_dir / "refs").mkdir(parents=True)
+            (repo_dir / "refs" / "main").write_text("abc12345\n", encoding="utf-8")
+            # 0-byte placeholder must NOT count as downloaded
+            (snap_dir / "model.bin").write_bytes(b"")
+            with patch("voicetype.core.speech.huggingface_hub.snapshot_download", side_effect=AssertionError("must not call HF")):
+                self.assertIsNone(_find_cached_whisper_dir("small", download_root=td))
+                (snap_dir / "model.bin").write_bytes(b"CT2_MODEL_BYTES" * 16)
+                found = _find_cached_whisper_dir("small", download_root=td)
+            self.assertEqual(found, snap_dir)
+
+
 
 class TestAudio(unittest.TestCase):
     def test_resample_to_16k(self) -> None:
@@ -720,6 +960,169 @@ class TestUI(unittest.TestCase):
         btn.close()
         btn.deleteLater()
         _QT_APP.processEvents()
+
+    def test_settings_model_combo_downloaded_badges_and_live_refresh(self) -> None:
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QPainter, QPixmap
+        from PySide6.QtWidgets import QMessageBox, QStyleOptionViewItem
+        from voicetype.ui.icons import make_line_icon
+        from voicetype.ui.settings_dialog import (
+            _MODEL_ROLE_DL_PCT,
+            _MODEL_ROLE_DOWNLOADED,
+            _MODEL_ROLE_DOWNLOADING,
+        )
+
+        self.assertFalse(make_line_icon("check_circle", "#34D399", 16).isNull())
+
+        disk_state: dict[str, tuple[bool, int]] = {
+            "tinyasr-en-ru-uk": (True, 48_339_353),
+            "large-v3-turbo-int8": (True, 807_000_000),
+        }
+
+        def fake_status(model_key: str) -> tuple[bool, int]:
+            return disk_state.get(model_key, (False, 0))
+
+        def fake_delete(model_key: str) -> bool:
+            disk_state.pop(model_key, None)
+            return True
+
+        prev_lang = get_language()
+        set_language("ru")
+        try:
+            with patch("voicetype.ui.settings_dialog.get_model_download_status", side_effect=fake_status):
+                with patch("voicetype.ui.settings_dialog.delete_single_model", side_effect=fake_delete):
+                    dlg = SettingsDialog(
+                        AppConfig(ui_language="ru", model_size="tinyasr-en-ru-uk"),
+                        "tinyasr-en-ru-uk • ONNX (INT4)",
+                    )
+                    total = dlg._model_combo.count()
+                    self.assertGreaterEqual(total, 10)
+                    self.assertEqual(
+                        dlg._model_row._sub_lbl.text(),
+                        t("model_downloaded_summary", n=2, total=total),
+                    )
+
+                    # Every item has an icon, accurate downloaded role, tooltip, and [tag] only when downloaded
+                    dl_tag = f"[{t('model_tag_downloaded')}]"
+                    for i in range(total):
+                        key = dlg._model_combo.itemData(i)
+                        self.assertTrue(bool(key))
+                        self.assertFalse(dlg._model_combo.itemIcon(i).isNull())
+                        self.assertTrue(bool(dlg._model_combo.itemData(i, Qt.ItemDataRole.ToolTipRole)))
+                        is_dl = key in disk_state
+                        self.assertEqual(bool(dlg._model_combo.itemData(i, _MODEL_ROLE_DOWNLOADED)), is_dl)
+                        if is_dl:
+                            self.assertIn(dl_tag, dlg._model_combo.itemText(i))
+                        else:
+                            self.assertNotIn(dl_tag, dlg._model_combo.itemText(i))
+
+                    # Selected downloaded model shows green ✓ pill; not-downloaded model shows ↓ pill + Download btn
+                    self.assertIn("✓", dlg._model_status_lbl.text())
+                    self.assertFalse(dlg._model_del_btn.isHidden())
+                    self.assertTrue(dlg._model_dl_btn.isHidden())
+
+                    dlg._select_combo_data(dlg._model_combo, "parakeet-tdt-0.6b-v3")
+                    self.assertIn("↓", dlg._model_status_lbl.text())
+                    self.assertFalse(dlg._model_dl_btn.isHidden())
+                    self.assertTrue(dlg._model_del_btn.isHidden())
+
+                    # Delegate renders both downloaded and not-downloaded items cleanly without errors
+                    pix = QPixmap(700, 40)
+                    painter = QPainter(pix)
+                    try:
+                        for row_idx in (0, dlg._find_model_combo_index("parakeet-tdt-0.6b-v3")):
+                            opt = QStyleOptionViewItem()
+                            opt.rect = QRect(0, 0, 676, 33)
+                            opt.font = dlg._model_combo.font()
+                            dlg._model_combo.itemDelegate().paint(
+                                painter, opt, dlg._model_combo.model().index(row_idx, 0)
+                            )
+                    finally:
+                        painter.end()
+
+                    # Live download progress + switching away/back + theme switch mid-download + indeterminate (-1)
+                    p_idx = dlg._find_model_combo_index("parakeet-tdt-0.6b-v3")
+                    dlg._downloading_model = "parakeet-tdt-0.6b-v3"
+                    dlg._on_model_dl_progress("parakeet-tdt-0.6b-v3", "dl", 42, "100 MB / 240 MB")
+                    self.assertTrue(bool(dlg._model_combo.itemData(p_idx, _MODEL_ROLE_DOWNLOADING)))
+                    self.assertEqual(dlg._model_combo.itemData(p_idx, _MODEL_ROLE_DL_PCT), 42)
+                    self.assertIn("42%", dlg._model_status_lbl.text())
+
+                    # Switch to downloaded model -> Parakeet keeps updating in background in combo item
+                    dlg._select_combo_data(dlg._model_combo, "tinyasr-en-ru-uk")
+                    self.assertIn("✓", dlg._model_status_lbl.text())
+                    dlg._on_model_dl_progress("parakeet-tdt-0.6b-v3", "dl", 65, "156 MB / 240 MB")
+                    self.assertEqual(dlg._model_combo.itemData(p_idx, _MODEL_ROLE_DL_PCT), 65)
+
+                    # Switch BACK to Parakeet -> restores downloading text/CSS/bar (NOT stale TinyASR ✓ pill!)
+                    dlg._select_combo_data(dlg._model_combo, "parakeet-tdt-0.6b-v3")
+                    self.assertIn("65%", dlg._model_status_lbl.text())
+                    self.assertIn("156 MB / 240 MB", dlg._model_status_lbl.text())
+                    self.assertNotIn("✓", dlg._model_status_lbl.text())
+                    self.assertEqual(dlg._model_dl_bar.value(), 65)
+
+                    # Theme change mid-download updates accent color on status label
+                    dlg.apply_theme_preset("emerald")
+                    self.assertIn("#10B981", dlg._model_status_lbl.styleSheet())
+
+                    # Indeterminate (-1) progress survives switching away and back
+                    dlg._on_model_dl_progress("parakeet-tdt-0.6b-v3", "dl", -1, "")
+                    dlg._select_combo_data(dlg._model_combo, "tinyasr-en-ru-uk")
+                    dlg._select_combo_data(dlg._model_combo, "parakeet-tdt-0.6b-v3")
+                    self.assertEqual(dlg._model_dl_bar.minimum(), 0)
+                    self.assertEqual(dlg._model_dl_bar.maximum(), 0)
+
+                    # Download completion updates combo item, summary count (2 -> 3), and status pill immediately
+                    disk_state["parakeet-tdt-0.6b-v3"] = (True, 660_000_000)
+                    dlg._on_model_dl_done("parakeet-tdt-0.6b-v3")
+                    self.assertTrue(bool(dlg._model_combo.itemData(p_idx, _MODEL_ROLE_DOWNLOADED)))
+                    self.assertFalse(bool(dlg._model_combo.itemData(p_idx, _MODEL_ROLE_DOWNLOADING)))
+                    self.assertIn(dl_tag, dlg._model_combo.itemText(p_idx))
+                    self.assertEqual(
+                        dlg._model_row._sub_lbl.text(),
+                        t("model_downloaded_summary", n=3, total=total),
+                    )
+                    self.assertIn("✓", dlg._model_status_lbl.text())
+
+                    # Deleting a downloaded model immediately clears badge, decrements summary (3 -> 2), shows Download btn
+                    with patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
+                        dlg._on_delete_model_clicked()
+                    self.assertFalse(bool(dlg._model_combo.itemData(p_idx, _MODEL_ROLE_DOWNLOADED)))
+                    self.assertNotIn(dl_tag, dlg._model_combo.itemText(p_idx))
+                    self.assertEqual(
+                        dlg._model_row._sub_lbl.text(),
+                        t("model_downloaded_summary", n=2, total=total),
+                    )
+                    self.assertFalse(dlg._model_dl_btn.isHidden())
+
+                    # Error state clears downloading flag & surfaces error text
+                    dlg._downloading_model = "parakeet-tdt-0.6b-v3"
+                    dlg._on_model_dl_error("parakeet-tdt-0.6b-v3", "Simulated TLS error")
+                    self.assertIsNone(dlg._downloading_model)
+                    self.assertIn("Simulated TLS error", dlg._model_status_lbl.text())
+
+                    # High font scale (140%) keeps delegate sizeHint width aligned with popup minimumWidth
+                    dlg.set_font_scale(140)
+                    sh = dlg._model_combo.itemDelegate().sizeHint(
+                        QStyleOptionViewItem(), dlg._model_combo.model().index(0, 0)
+                    )
+                    self.assertEqual(sh.width(), dlg._model_combo.view().minimumWidth())
+
+                    # Switching theme to light & UI language to English refreshes combo cleanly
+                    dlg.apply_theme_preset("light")
+                    dlg._select_combo_data(dlg._ui_lang_combo, "en")
+                    en_total = dlg._model_combo.count()
+                    self.assertEqual(
+                        dlg._model_row._sub_lbl.text(),
+                        t("model_downloaded_summary", n=1, total=en_total),
+                    )
+
+                    dlg.close()
+                    dlg.deleteLater()
+                    _QT_APP.processEvents()
+        finally:
+            set_language(prev_lang)
+
 
 
 class TestUpdaterAndUninstall(unittest.TestCase):

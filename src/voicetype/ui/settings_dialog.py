@@ -10,8 +10,8 @@ from typing import Optional
 import numpy as np
 import sounddevice as sd
 from pynput import keyboard as pynput_kb
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QShortcut
+from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -34,6 +34,9 @@ from PySide6.QtWidgets import (
     QSizeGrip,
     QSizePolicy,
     QStackedWidget,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -522,6 +525,187 @@ QProgressBar::chunk {{
 
 DARK_STYLE = build_dark_style(100)
 
+_MODEL_ROLE_BASE_LABEL = Qt.ItemDataRole.UserRole + 1
+_MODEL_ROLE_DOWNLOADED = Qt.ItemDataRole.UserRole + 2
+_MODEL_ROLE_SIZE_BYTES = Qt.ItemDataRole.UserRole + 3
+_MODEL_ROLE_DOWNLOADING = Qt.ItemDataRole.UserRole + 4
+_MODEL_ROLE_DL_PCT = Qt.ItemDataRole.UserRole + 5
+
+
+class _ModelComboBox(ChevronComboBox):
+    """ChevronComboBox whose wide model popup aligns cleanly to the right edge of the combo."""
+
+    def showPopup(self) -> None:
+        super().showPopup()
+        popup = self.view().window()
+        if popup is None or popup is self.window():
+            return
+        pop_w = max(popup.width(), self.view().minimumWidth())
+        if pop_w <= self.width():
+            return
+        top_left = self.mapToGlobal(QPoint(self.width() - pop_w, self.height() + 2))
+        screen = QApplication.screenAt(self.mapToGlobal(QPoint(0, 0))) or QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            x = max(geo.left() + 8, min(top_left.x(), geo.right() - pop_w - 8))
+            y = top_left.y()
+            if y + popup.height() > geo.bottom() - 8:
+                above_y = self.mapToGlobal(QPoint(0, 0)).y() - popup.height() - 2
+                if above_y >= geo.top() + 8:
+                    y = above_y
+                else:
+                    y = max(geo.top() + 8, geo.bottom() - popup.height() - 8)
+            popup.move(x, y)
+        else:
+            popup.move(top_left)
+
+
+class _ModelComboDelegate(QStyledItemDelegate):
+    """Crisp Hex-style model dropdown renderer with left status icon and right-aligned downloaded pill."""
+
+    def __init__(self, dialog: "SettingsDialog", parent=None) -> None:
+        super().__init__(parent)
+        self._dialog = dialog
+
+    def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:
+        s = self._dialog._font_scale / 100.0
+        w_scale = min(1.22, max(0.85, s))
+        row_h = max(31, int(round(33 * s)))
+        return QSize(max(option.rect.width(), int(round(676 * w_scale))), row_h)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        th = self._dialog._theme
+        s = self._dialog._font_scale / 100.0
+        is_dl = bool(index.data(_MODEL_ROLE_DOWNLOADED))
+        is_dl_active = bool(index.data(_MODEL_ROLE_DOWNLOADING))
+        dl_pct = int(index.data(_MODEL_ROLE_DL_PCT) or 0)
+        base_label = str(
+            index.data(_MODEL_ROLE_BASE_LABEL) or index.data(Qt.ItemDataRole.DisplayRole) or ""
+        )
+
+        is_selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        is_hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
+
+        r = QRectF(option.rect).adjusted(2.0, 1.5, -2.0, -1.5)
+        if is_selected:
+            painter.setBrush(QColor(th.nav_active_bg))
+            acc_border = QColor(th.accent)
+            acc_border.setAlpha(175)
+            painter.setPen(QPen(acc_border, 1.0))
+            painter.drawRoundedRect(r, 6.0, 6.0)
+        elif is_hover:
+            painter.setBrush(QColor(th.btn_bg))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(r, 6.0, 6.0)
+        elif is_dl:
+            tint = QColor(16, 185, 129, 18 if th.is_light else 22)
+            painter.setBrush(tint)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(r, 6.0, 6.0)
+
+        icon_sz = max(14, int(round(16 * min(1.25, max(0.9, s)))))
+        icon_x = int(round(r.left() + 9.0))
+        icon_y = int(round(r.center().y() - icon_sz / 2.0))
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(icon, QIcon) and not icon.isNull():
+            icon.paint(painter, QRect(icon_x, icon_y, icon_sz, icon_sz))
+
+        pill_text = ""
+        pill_bg = QColor()
+        pill_border = QColor()
+        pill_fg = QColor()
+        if is_dl_active:
+            pill_text = t("float_downloading", pct=dl_pct)
+            pill_bg = QColor(th.accent)
+            pill_bg.setAlpha(36)
+            pill_border = QColor(th.accent)
+            pill_border.setAlpha(140)
+            pill_fg = QColor(th.accent if th.is_light else th.accent_light)
+        elif is_dl:
+            pill_text = f"✓ {t('model_tag_downloaded')}"
+            if th.is_light:
+                pill_bg = QColor("#DCFCE7")
+                pill_border = QColor("#86EFAC")
+                pill_fg = QColor("#047857")
+            else:
+                pill_bg = QColor(16, 185, 129, 40)
+                pill_border = QColor(52, 211, 153, 125)
+                pill_fg = QColor("#34D399")
+
+        if pill_text:
+            pill_font = QFont(option.font)
+            pill_font.setPointSizeF(round(8.0 * s, 1))
+            pill_font.setWeight(QFont.Weight.DemiBold)
+            fm_pill = QFontMetrics(pill_font)
+            pad_h = max(7, int(round(8 * s)))
+            pill_w = fm_pill.horizontalAdvance(pill_text) + 2 * pad_h
+            pill_h = max(19, int(round(20 * s)))
+            pill_rect = QRectF(
+                r.right() - 9.0 - pill_w,
+                r.center().y() - pill_h / 2.0,
+                pill_w,
+                pill_h,
+            )
+            painter.setBrush(pill_bg)
+            painter.setPen(QPen(pill_border, 1.0))
+            painter.drawRoundedRect(pill_rect, pill_h / 2.0, pill_h / 2.0)
+            painter.setFont(pill_font)
+            painter.setPen(pill_fg)
+            painter.drawText(pill_rect, Qt.AlignmentFlag.AlignCenter, pill_text)
+            text_right = pill_rect.left() - 10.0
+        else:
+            text_right = r.right() - 10.0
+
+        text_left = float(icon_x + icon_sz + 9)
+        avail_w = max(40, int(text_right - text_left))
+        if "—" in base_label:
+            name_part, desc_part = (p.strip() for p in base_label.split("—", 1))
+        else:
+            name_part, desc_part = base_label, ""
+
+        name_font = QFont(option.font)
+        name_font.setWeight(QFont.Weight.DemiBold if (is_dl or is_selected) else QFont.Weight.Normal)
+        fm_name = QFontMetrics(name_font)
+        name_col = QColor(th.text if (is_dl or is_selected) else th.text_muted)
+        align_l = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+
+        if not desc_part:
+            elided = fm_name.elidedText(name_part, Qt.TextElideMode.ElideRight, avail_w)
+            painter.setFont(name_font)
+            painter.setPen(name_col)
+            painter.drawText(QRectF(text_left, r.top(), avail_w, r.height()), align_l, elided)
+        else:
+            name_w = fm_name.horizontalAdvance(name_part)
+            if name_w >= avail_w - 24:
+                elided = fm_name.elidedText(name_part, Qt.TextElideMode.ElideRight, avail_w)
+                painter.setFont(name_font)
+                painter.setPen(name_col)
+                painter.drawText(QRectF(text_left, r.top(), avail_w, r.height()), align_l, elided)
+            else:
+                painter.setFont(name_font)
+                painter.setPen(name_col)
+                painter.drawText(QRectF(text_left, r.top(), name_w + 2, r.height()), align_l, name_part)
+
+                desc_font = QFont(option.font)
+                desc_font.setWeight(QFont.Weight.Normal)
+                fm_desc = QFontMetrics(desc_font)
+                desc_text = f" — {desc_part}"
+                desc_avail = max(12, avail_w - name_w)
+                elided_desc = fm_desc.elidedText(desc_text, Qt.TextElideMode.ElideRight, desc_avail)
+                painter.setFont(desc_font)
+                painter.setPen(QColor(th.text_muted if (is_dl or is_selected) else th.text_subtle))
+                painter.drawText(
+                    QRectF(text_left + name_w, r.top(), desc_avail, r.height()),
+                    align_l,
+                    elided_desc,
+                )
+
+        painter.restore()
+
 
 # (model_key, i18n_label_key, allowed_languages or None for universal models)
 MODEL_CATALOG: list[tuple[str, str, Optional[frozenset[str]]]] = [
@@ -814,7 +998,11 @@ class SettingsDialog(FramelessDialog):
         self._test_stream: Optional[sd.InputStream] = None
         self._test_level: float = 0.0
         self._downloading_model: Optional[str] = None
+        self._downloading_pct: int = 0
+        self._downloading_detail: str = ""
+        self._downloading_indeterminate: bool = False
         self._model_dl_errors: dict[str, str] = {}
+        self._model_status_cache: dict[str, tuple[bool, int]] = {}
         self._captured_hotkey_sig.connect(self._finish_hotkey_capture)
         self._model_dl_progress_sig.connect(self._on_model_dl_progress)
         self._model_dl_done_sig.connect(self._on_model_dl_done)
@@ -1170,24 +1358,32 @@ class SettingsDialog(FramelessDialog):
         model_v.setContentsMargins(0, 0, 0, 0)
         model_v.setSpacing(6)
 
-        self._model_combo = self._new_combo(330)
-        self._model_combo.view().setMinimumWidth(480)
+        self._model_combo = _ModelComboBox(theme=self._theme)
+        self._model_combo.setFixedWidth(330)
+        self._model_combo._base_width = 330  # type: ignore[attr-defined]
+        self._all_combos.append(self._model_combo)
+        self._model_combo.setIconSize(QSize(16, 16))
+        self._model_combo.setMaxVisibleItems(15)
+        self._model_combo.view().setMinimumWidth(676)
+        self._model_combo.view().setUniformItemSizes(True)
+        self._model_combo.setItemDelegate(_ModelComboDelegate(self, self._model_combo))
         self._model_combo.currentIndexChanged.connect(self._on_model_selection_changed)
         model_v.addWidget(self._model_combo)
 
-        model_act_row = QHBoxLayout()
-        model_act_row.setContentsMargins(0, 0, 0, 0)
-        model_act_row.setSpacing(8)
+        self._model_act_row = QHBoxLayout()
+        self._model_act_row.setContentsMargins(0, 0, 0, 0)
+        self._model_act_row.setSpacing(8)
         self._model_status_lbl = QLabel("")
         self._model_status_lbl.setObjectName("RowSub")
         self._model_status_lbl.setWordWrap(True)
-        model_act_row.addWidget(self._model_status_lbl, 1)
+        self._model_act_row.addWidget(self._model_status_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._model_act_row.addStretch(1)
 
         self._model_dl_btn = QPushButton(t("btn_download_model"))
         self._model_dl_btn.setObjectName("PresetBtn")
         self._model_dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._model_dl_btn.clicked.connect(self._on_download_model_clicked)
-        model_act_row.addWidget(self._model_dl_btn)
+        self._model_act_row.addWidget(self._model_dl_btn)
 
         self._model_del_btn = QPushButton()
         self._model_del_btn.setObjectName("PresetBtn")
@@ -1196,8 +1392,8 @@ class SettingsDialog(FramelessDialog):
         self._model_del_btn.setToolTip(t("tip_delete_model"))
         self._model_del_btn.clicked.connect(self._on_delete_model_clicked)
         self._model_del_btn.hide()
-        model_act_row.addWidget(self._model_del_btn)
-        model_v.addLayout(model_act_row)
+        self._model_act_row.addWidget(self._model_del_btn)
+        model_v.addLayout(self._model_act_row)
 
         self._model_dl_bar = QProgressBar()
         self._model_dl_bar.setRange(0, 100)
@@ -1207,11 +1403,12 @@ class SettingsDialog(FramelessDialog):
         self._model_dl_bar.hide()
         model_v.addWidget(self._model_dl_bar)
 
-        self._add_row(
+        self._model_row = self._add_row(
             0,
             dict_card,
             _clean_lbl("lbl_model"),
             self._model_box,
+            subtitle=t("model_downloaded_summary", n=0, total=0),
             icon_name="sparkles",
             search_tags="whisper gigaam gigachat telegram tinyasr parakeet model ai onnx download",
         )
@@ -2153,7 +2350,8 @@ class SettingsDialog(FramelessDialog):
         if hasattr(self, "_model_dl_btn"):
             self._model_dl_btn.setIcon(make_line_icon("download", th.accent, 14))
             self._model_del_btn.setIcon(make_line_icon("trash", th.text_muted, 14))
-            self._refresh_model_download_status()
+            self._refresh_all_model_items(requery=False)
+            self._refresh_model_download_status(requery_selected=False)
         self._refresh_nav_icons()
 
         for sw in self._all_toggles:
@@ -2170,14 +2368,18 @@ class SettingsDialog(FramelessDialog):
 
     def _apply_font_scale(self, *, adjust_window: bool = False, old_scale: int = 100) -> None:
         s = self._font_scale / 100.0
+        w_scale = min(1.22, max(0.85, s))
         self.setStyleSheet(build_dark_style(self._font_scale, theme=self._theme))
-        self._refresh_themed_widgets()
         self._sidebar.setFixedWidth(max(186, int(round(212 * s))))
         for cb in self._all_combos:
             base_w = getattr(cb, "_base_width", 300)
-            cb.setFixedWidth(int(round(base_w * min(1.22, max(0.85, s)))))
+            cb.setFixedWidth(int(round(base_w * w_scale)))
         if hasattr(self, "_model_box") and hasattr(self, "_model_combo"):
             self._model_box.setFixedWidth(self._model_combo.width())
+            icon_sz = max(14, int(round(16 * min(1.25, max(0.9, s)))))
+            self._model_combo.setIconSize(QSize(icon_sz, icon_sz))
+            self._model_combo.view().setMinimumWidth(int(round(676 * w_scale)))
+        self._refresh_themed_widgets()
         self._zoom_reset_btn.setText(f"{self._font_scale}%")
         if hasattr(self, "_scale_val_lbl"):
             self._scale_val_lbl.setText(f"{self._font_scale}%")
@@ -2413,6 +2615,107 @@ class SettingsDialog(FramelessDialog):
         finally:
             self._lang_combo.blockSignals(was_blocked)
 
+    def _model_status_icons(self) -> tuple[QIcon, QIcon, QIcon]:
+        th = self._theme
+        s = self._font_scale / 100.0
+        icon_sz = max(14, int(round(16 * min(1.25, max(0.9, s)))))
+        ok_col = "#059669" if th.is_light else "#34D399"
+        return (
+            make_line_icon("check_circle", ok_col, icon_sz),
+            make_line_icon("download", th.text_subtle, icon_sz),
+            make_line_icon("download", th.accent, icon_sz),
+        )
+
+    def _apply_model_item_visual(
+        self,
+        idx: int,
+        *,
+        icons: Optional[tuple[QIcon, QIcon, QIcon]] = None,
+    ) -> None:
+        if idx < 0 or idx >= self._model_combo.count():
+            return
+        model_key = self._model_combo.itemData(idx) or ""
+        base_label = str(
+            self._model_combo.itemData(idx, _MODEL_ROLE_BASE_LABEL) or self._model_combo.itemText(idx)
+        )
+        is_dl, size_bytes = self._model_status_cache.get(model_key, (False, 0))
+        is_active = bool(model_key and self._downloading_model == model_key)
+        dl_icon, not_dl_icon, active_icon = icons or self._model_status_icons()
+
+        self._model_combo.setItemData(idx, is_dl, _MODEL_ROLE_DOWNLOADED)
+        self._model_combo.setItemData(idx, size_bytes, _MODEL_ROLE_SIZE_BYTES)
+        self._model_combo.setItemData(idx, is_active, _MODEL_ROLE_DOWNLOADING)
+        self._model_combo.setItemData(idx, self._downloading_pct if is_active else 0, _MODEL_ROLE_DL_PCT)
+
+        if is_active:
+            self._model_combo.setItemIcon(idx, active_icon)
+            self._model_combo.setItemText(idx, f"{base_label}  [{t('float_downloading', pct=self._downloading_pct)}]")
+            self._model_combo.setItemData(
+                idx,
+                f"{base_label}\n{t('float_downloading', pct=self._downloading_pct)}",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        elif is_dl:
+            size_txt = (
+                format_size(size_bytes)
+                if size_bytes > 0
+                else format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
+            )
+            self._model_combo.setItemIcon(idx, dl_icon)
+            self._model_combo.setItemText(idx, f"{base_label}  [{t('model_tag_downloaded')}]")
+            self._model_combo.setItemData(
+                idx,
+                f"{base_label}\n✓ {t('model_status_installed', size=size_txt)}",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+        else:
+            approx_txt = format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
+            self._model_combo.setItemIcon(idx, not_dl_icon)
+            self._model_combo.setItemText(idx, base_label)
+            self._model_combo.setItemData(
+                idx,
+                f"{base_label}\n{t('model_status_not_downloaded', size=approx_txt)}",
+                Qt.ItemDataRole.ToolTipRole,
+            )
+
+    def _update_model_summary_label(self) -> None:
+        row = getattr(self, "_model_row", None)
+        sub_lbl = getattr(row, "_sub_lbl", None) if row is not None else None
+        if sub_lbl is None:
+            return
+        total = self._model_combo.count()
+        dl_count = sum(
+            1
+            for i in range(total)
+            if self._model_status_cache.get(self._model_combo.itemData(i) or "", (False, 0))[0]
+        )
+        sub_lbl.setText(t("model_downloaded_summary", n=dl_count, total=total))
+
+    def _refresh_all_model_items(self, *, requery: bool = False) -> None:
+        if not hasattr(self, "_model_combo"):
+            return
+        icons = self._model_status_icons()
+        was_blocked = self._model_combo.blockSignals(True)
+        try:
+            for i in range(self._model_combo.count()):
+                key = self._model_combo.itemData(i) or ""
+                if requery and key:
+                    self._model_status_cache[key] = get_model_download_status(key)
+                self._apply_model_item_visual(i, icons=icons)
+        finally:
+            self._model_combo.blockSignals(was_blocked)
+        self._update_model_summary_label()
+        view = self._model_combo.view()
+        if view is not None and view.viewport() is not None:
+            view.viewport().update()
+        self._model_combo.update()
+
+    def _find_model_combo_index(self, model_key: str) -> int:
+        for i in range(self._model_combo.count()):
+            if self._model_combo.itemData(i) == model_key:
+                return i
+        return -1
+
     def _populate_models(
         self,
         *,
@@ -2424,6 +2727,7 @@ class SettingsDialog(FramelessDialog):
         prio_lang = self._prio_lang_combo.currentData() or "auto"
         target = selected_model if selected_model is not None else (self._model_combo.currentData() or self._config.model_size)
         include_model = target if preserve_selected else None
+        icons = self._model_status_icons()
 
         was_blocked = self._model_combo.blockSignals(True)
         try:
@@ -2434,21 +2738,27 @@ class SettingsDialog(FramelessDialog):
                 priority_lang=prio_lang,
                 include_model=include_model,
             ):
+                self._model_status_cache[val] = get_model_download_status(val)
+                idx = self._model_combo.count()
                 self._model_combo.addItem(label, val)
+                self._model_combo.setItemData(idx, label, _MODEL_ROLE_BASE_LABEL)
+                self._apply_model_item_visual(idx, icons=icons)
             if not self._select_combo_data(self._model_combo, target):
                 self._select_combo_data(self._model_combo, "large-v3-turbo-int8")
         finally:
             self._model_combo.blockSignals(was_blocked)
-        self._refresh_model_download_status()
+        self._update_model_summary_label()
+        self._refresh_model_download_status(requery_selected=False)
 
     def _on_model_selection_changed(self) -> None:
-        self._refresh_model_download_status()
+        self._refresh_model_download_status(requery_selected=True)
 
-    def _refresh_model_download_status(self) -> None:
+    def _refresh_model_download_status(self, *, requery_selected: bool = True) -> None:
         if not hasattr(self, "_model_status_lbl"):
             return
         model_key = self._model_combo.currentData() or ""
         if not model_key:
+            self._model_status_lbl.setStyleSheet("")
             self._model_status_lbl.setText("")
             self._model_dl_btn.hide()
             self._model_del_btn.hide()
@@ -2456,18 +2766,61 @@ class SettingsDialog(FramelessDialog):
             return
 
         th = self._theme
+        s = self._font_scale / 100.0
+        sub_pt = round(8.2 * s, 1)
+
         if self._downloading_model == model_key:
+            det_suffix = f"  •  {self._downloading_detail}" if self._downloading_detail else ""
+            self._model_act_row.setStretch(0, 1)
+            self._model_act_row.setStretch(1, 0)
+            self._model_status_lbl.setWordWrap(True)
+            self._model_status_lbl.setStyleSheet(
+                f"color: {th.accent}; font-size: {sub_pt}pt; font-weight: 600;"
+            )
+            self._model_status_lbl.setText(
+                t("model_status_downloading", pct=self._downloading_pct, detail=det_suffix)
+            )
             self._model_dl_btn.hide()
             self._model_del_btn.hide()
+            if self._downloading_indeterminate:
+                self._model_dl_bar.setRange(0, 0)
+            else:
+                if self._model_dl_bar.maximum() == 0:
+                    self._model_dl_bar.setRange(0, 100)
+                self._model_dl_bar.setValue(self._downloading_pct)
             self._model_dl_bar.show()
             return
 
         self._model_dl_bar.hide()
-        is_dl, size_bytes = get_model_download_status(model_key)
+        if requery_selected or model_key not in self._model_status_cache:
+            self._model_status_cache[model_key] = get_model_download_status(model_key)
+            cur_idx = self._model_combo.currentIndex()
+            if cur_idx >= 0:
+                was_blocked = self._model_combo.blockSignals(True)
+                try:
+                    self._apply_model_item_visual(cur_idx)
+                finally:
+                    self._model_combo.blockSignals(was_blocked)
+                self._update_model_summary_label()
+
+        is_dl, size_bytes = self._model_status_cache.get(model_key, (False, 0))
         if is_dl:
             size_txt = format_size(size_bytes) if size_bytes > 0 else format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
-            ok_col = "#059669" if th.is_light else "#34D399"
-            self._model_status_lbl.setStyleSheet(f"color: {ok_col}; font-weight: 600;")
+            if th.is_light:
+                pill_css = (
+                    f"background-color: #DCFCE7; color: #047857; border: 1px solid #86EFAC; "
+                    f"border-radius: 7px; padding: 3px 9px; font-size: {sub_pt}pt; font-weight: 600;"
+                )
+            else:
+                pill_css = (
+                    f"background-color: rgba(16, 185, 129, 0.16); color: #34D399; "
+                    f"border: 1px solid rgba(52, 211, 153, 0.45); border-radius: 7px; "
+                    f"padding: 3px 9px; font-size: {sub_pt}pt; font-weight: 600;"
+                )
+            self._model_act_row.setStretch(0, 0)
+            self._model_act_row.setStretch(1, 1)
+            self._model_status_lbl.setWordWrap(False)
+            self._model_status_lbl.setStyleSheet(pill_css)
             self._model_status_lbl.setText(f"✓ {t('model_status_installed', size=size_txt)}")
             self._model_dl_btn.hide()
             self._model_del_btn.setEnabled(self._downloading_model is None)
@@ -2476,12 +2829,28 @@ class SettingsDialog(FramelessDialog):
             err = self._model_dl_errors.get(model_key, "")
             if err:
                 err_col = "#DC2626" if th.is_light else "#F87171"
-                self._model_status_lbl.setStyleSheet(f"color: {err_col};")
+                self._model_act_row.setStretch(0, 1)
+                self._model_act_row.setStretch(1, 0)
+                self._model_status_lbl.setWordWrap(True)
+                self._model_status_lbl.setStyleSheet(f"color: {err_col}; font-size: {sub_pt}pt;")
                 self._model_status_lbl.setText(t("err_model_download_failed", err=err[:90]))
             else:
                 approx_txt = format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
-                self._model_status_lbl.setStyleSheet(f"color: {th.text_subtle};")
-                self._model_status_lbl.setText(t("model_status_not_downloaded", size=approx_txt))
+                txt = f"↓ {t('model_status_not_downloaded', size=approx_txt)}"
+                pill_css = (
+                    f"background-color: {th.input_bg}; color: {th.text_muted}; "
+                    f"border: 1px solid {th.border}; border-radius: 7px; "
+                    f"padding: 3px 9px; font-size: {sub_pt}pt; font-weight: 500;"
+                )
+                self._model_status_lbl.setStyleSheet(pill_css)
+                self._model_status_lbl.setText(txt)
+                # Keep pill snug on one line when it fits alongside the Download button, wrap only if cramped
+                btn_w = max(84, self._model_dl_btn.sizeHint().width())
+                avail = max(120, self._model_combo.width() - btn_w - 12)
+                need_wrap = self._model_status_lbl.sizeHint().width() > avail
+                self._model_status_lbl.setWordWrap(need_wrap)
+                self._model_act_row.setStretch(0, 1 if need_wrap else 0)
+                self._model_act_row.setStretch(1, 0 if need_wrap else 1)
             self._model_dl_btn.setText(t("btn_download_model"))
             self._model_dl_btn.setEnabled(self._downloading_model is None)
             self._model_dl_btn.show()
@@ -2492,14 +2861,12 @@ class SettingsDialog(FramelessDialog):
         if not model_key or self._downloading_model is not None:
             return
         self._downloading_model = model_key
+        self._downloading_pct = 0
+        self._downloading_detail = ""
+        self._downloading_indeterminate = False
         self._model_dl_errors.pop(model_key, None)
-        self._model_dl_bar.setRange(0, 100)
-        self._model_dl_bar.setValue(0)
-        self._model_dl_bar.show()
-        self._model_status_lbl.setStyleSheet(f"color: {self._theme.accent}; font-weight: 600;")
-        self._model_status_lbl.setText(t("model_status_downloading", pct=0, detail=""))
-        self._model_dl_btn.hide()
-        self._model_del_btn.hide()
+        self._refresh_all_model_items(requery=False)
+        self._refresh_model_download_status(requery_selected=False)
 
         def worker() -> None:
             def _on_prog(stage: str, pct: int, detail: str) -> None:
@@ -2525,32 +2892,43 @@ class SettingsDialog(FramelessDialog):
     def _on_model_dl_progress(self, model_key: str, _stage: str, pct: int, detail: str) -> None:
         if self._downloading_model != model_key:
             return
+        pct_show = 0 if pct < 0 else max(0, min(100, int(pct)))
+        pct_changed = pct_show != self._downloading_pct
+        self._downloading_pct = pct_show
+        self._downloading_detail = detail or ""
+        self._downloading_indeterminate = pct < 0
+        idx = self._find_model_combo_index(model_key)
+        if idx >= 0 and (pct_changed or not self._model_combo.itemData(idx, _MODEL_ROLE_DOWNLOADING)):
+            was_blocked = self._model_combo.blockSignals(True)
+            try:
+                self._apply_model_item_visual(idx)
+            finally:
+                self._model_combo.blockSignals(was_blocked)
         if (self._model_combo.currentData() or "") != model_key:
             return
-        self._model_dl_bar.show()
-        if pct < 0:
-            self._model_dl_bar.setRange(0, 0)
-            pct_show = 0
-        else:
-            if self._model_dl_bar.maximum() == 0:
-                self._model_dl_bar.setRange(0, 100)
-            pct_show = max(0, min(100, int(pct)))
-            self._model_dl_bar.setValue(pct_show)
-        det_suffix = f"  •  {detail}" if detail else ""
-        self._model_status_lbl.setStyleSheet(f"color: {self._theme.accent}; font-weight: 600;")
-        self._model_status_lbl.setText(t("model_status_downloading", pct=pct_show, detail=det_suffix))
+        self._refresh_model_download_status(requery_selected=False)
 
     def _on_model_dl_done(self, model_key: str) -> None:
         if self._downloading_model == model_key:
             self._downloading_model = None
+            self._downloading_pct = 0
+            self._downloading_detail = ""
+            self._downloading_indeterminate = False
         self._model_dl_errors.pop(model_key, None)
-        self._refresh_model_download_status()
+        if model_key:
+            self._model_status_cache[model_key] = get_model_download_status(model_key)
+        self._refresh_all_model_items(requery=False)
+        self._refresh_model_download_status(requery_selected=True)
 
     def _on_model_dl_error(self, model_key: str, err: str) -> None:
         if self._downloading_model == model_key:
             self._downloading_model = None
+            self._downloading_pct = 0
+            self._downloading_detail = ""
+            self._downloading_indeterminate = False
         self._model_dl_errors[model_key] = err
-        self._refresh_model_download_status()
+        self._refresh_all_model_items(requery=False)
+        self._refresh_model_download_status(requery_selected=True)
 
     def _on_delete_model_clicked(self) -> None:
         model_key = self._model_combo.currentData() or ""
@@ -2558,7 +2936,9 @@ class SettingsDialog(FramelessDialog):
             return
         is_dl, size_bytes = get_model_download_status(model_key)
         if not is_dl:
-            self._refresh_model_download_status()
+            self._model_status_cache[model_key] = (False, 0)
+            self._refresh_all_model_items(requery=False)
+            self._refresh_model_download_status(requery_selected=False)
             return
         size_txt = format_size(size_bytes) if size_bytes > 0 else format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
         ans = QMessageBox.question(
@@ -2570,7 +2950,9 @@ class SettingsDialog(FramelessDialog):
         )
         if ans == QMessageBox.StandardButton.Yes:
             delete_single_model(model_key)
-            self._refresh_model_download_status()
+            self._model_status_cache[model_key] = get_model_download_status(model_key)
+            self._refresh_all_model_items(requery=False)
+            self._refresh_model_download_status(requery_selected=False)
 
     def _on_ui_language_changed(self) -> None:
         if not hasattr(self, "_model_combo") or not hasattr(self, "_lang_combo"):
