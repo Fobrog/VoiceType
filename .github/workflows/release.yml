@@ -99,6 +99,20 @@ jobs:
           python packaging\make_icon.py
           pyinstaller --noconfirm --clean packaging\pyinstaller.spec
 
+      - name: Smoke-test frozen VoiceType.exe (imports, package metadata & ONNX resources)
+        shell: pwsh
+        run: |
+          $report = Join-Path $PWD "build\frozen_selftest.txt"
+          $proc = Start-Process -FilePath "$PWD\dist\VoiceType\VoiceType.exe" -ArgumentList "--self-test", $report -Wait -PassThru
+          if (Test-Path $report) {
+            Get-Content $report
+          } else {
+            Write-Warning "Self-test did not write report file: $report"
+          }
+          if ($proc.ExitCode -ne 0) {
+            throw "Frozen VoiceType.exe --self-test failed with exit code $($proc.ExitCode)"
+          }
+
       - name: Detect configured code-signing method
         id: signing
         shell: pwsh

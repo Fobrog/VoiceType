@@ -79,7 +79,81 @@ def _acquire_single_instance_mutex(wait_seconds: float = 0.0):
         time.sleep(0.15)
 
 
+def run_self_test(report_path: str | None = None) -> int:
+    """Verify frozen bundle imports, package metadata (.dist-info), and ONNX resources."""
+    import importlib
+    import importlib.resources as ir
+    import traceback
+
+    lines: list[str] = []
+    try:
+        import onnx_asr
+
+        lines.append(f"onnx_asr={onnx_asr.__version__}")
+        prep_dir = ir.files("onnx_asr.preprocessors.data")
+        for fname in ("kaldi_vosk.onnx", "gigaam_v4.onnx", "gigaam_v2.onnx", "nemo128.onnx", "fbanks.npz"):
+            if not prep_dir.joinpath(fname).is_file():
+                raise FileNotFoundError(f"Missing onnx_asr preprocessor resource: {fname}")
+        lines.append("onnx_asr_preprocessors=OK")
+
+        import onnxruntime
+
+        lines.append(f"onnxruntime={onnxruntime.__version__} providers={onnxruntime.get_available_providers()}")
+
+        import faster_whisper
+        import ctranslate2
+        import tokenizers
+        import huggingface_hub
+        from huggingface_hub.utils import get_session
+
+        sess = get_session()
+        lines.append(
+            f"faster_whisper={getattr(faster_whisper, '__version__', '?')} "
+            f"ctranslate2={getattr(ctranslate2, '__version__', '?')} "
+            f"tokenizers={getattr(tokenizers, '__version__', '?')} "
+            f"hf_hub={getattr(huggingface_hub, '__version__', '?')} "
+            f"hf_session={type(sess).__name__}"
+        )
+
+        for mod_name in (
+            "voicetype.core.onnx_asr_engine",
+            "voicetype.core.speech",
+            "voicetype.ui.settings_dialog",
+            "voicetype.ui.hud_preview",
+            "voicetype.ui.floating_button",
+        ):
+            importlib.import_module(mod_name)
+        lines.append("voicetype_modules=OK")
+        lines.append("SELF_TEST_OK")
+        rc = 0
+    except Exception:
+        lines.append("SELF_TEST_FAILED")
+        lines.append(traceback.format_exc())
+        rc = 1
+
+    output = "\n".join(lines) + "\n"
+    if report_path:
+        try:
+            Path(report_path).parent.mkdir(parents=True, exist_ok=True)
+            Path(report_path).write_text(output, encoding="utf-8")
+        except Exception:
+            pass
+    if sys.stdout is not None:
+        try:
+            sys.stdout.write(output)
+            sys.stdout.flush()
+        except Exception:
+            pass
+    return rc
+
+
 def main() -> int:
+    args = sys.argv[1:]
+    if "--self-test" in args:
+        idx = args.index("--self-test")
+        report_path = args[idx + 1] if (idx + 1) < len(args) and not args[idx + 1].startswith("-") else None
+        return run_self_test(report_path)
+
     _setup_logging()
     log = logging.getLogger("voicetype")
 

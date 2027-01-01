@@ -3,7 +3,12 @@
 
 import re
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
+from PyInstaller.utils.hooks import (
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+    copy_metadata,
+)
 from PyInstaller.utils.win32.versioninfo import (
     FixedFileInfo,
     StringFileInfo,
@@ -78,6 +83,30 @@ hiddenimports = [
 for pkg in ("faster_whisper", "ctranslate2", "onnxruntime", "onnx_asr", "sounddevice", "tokenizers", "hf_xet"):
     datas += collect_data_files(pkg)
     binaries += collect_dynamic_libs(pkg)
+
+# Bundle .dist-info package metadata so libraries calling importlib.metadata.version(...)
+# at import/load time (e.g. onnx-asr, httpx2, httpcore2, huggingface_hub, tqdm, onnxruntime)
+# never fail with PackageNotFoundError inside the frozen PyInstaller bundle.
+for _dist in ("onnx-asr", "onnxruntime", "faster-whisper", "ctranslate2", "huggingface_hub", "tqdm", "numpy"):
+    datas += copy_metadata(_dist)
+
+for _opt_dist in (
+    "hf-xet",
+    "tokenizers",
+    "httpx2",
+    "httpcore2",
+    "httpx",
+    "httpcore",
+    "fsspec",
+    "filelock",
+    "click",
+    "PyYAML",
+    "sounddevice",
+):
+    try:
+        datas += copy_metadata(_opt_dist)
+    except Exception:
+        pass
 
 hiddenimports += collect_submodules("faster_whisper")
 hiddenimports += collect_submodules("ctranslate2")

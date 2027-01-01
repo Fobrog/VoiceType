@@ -2313,6 +2313,23 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         finally:
             set_language(prev_lang)
 
+    def test_pyinstaller_spec_bundles_metadata_and_self_test_passes(self) -> None:
+        proj_root = Path(__file__).resolve().parent.parent
+        spec_text = (proj_root / "packaging" / "pyinstaller.spec").read_text(encoding="utf-8")
+        self.assertIn("copy_metadata", spec_text)
+        for dist_name in ("onnx-asr", "onnxruntime", "faster-whisper", "huggingface_hub", "tqdm", "httpx2", "httpcore2"):
+            self.assertIn(f'"{dist_name}"', spec_text)
+
+        import main as entry_main
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rep = Path(tmp) / "selftest.txt"
+            rc = entry_main.run_self_test(str(rep))
+            self.assertEqual(rc, 0)
+            body = rep.read_text(encoding="utf-8")
+            self.assertIn("SELF_TEST_OK", body)
+            self.assertIn("onnx_asr_preprocessors=OK", body)
+
     def test_models_and_speech_presets_filtered_by_ui_language(self) -> None:
         from voicetype.ui.settings_dialog import _models_list
 
