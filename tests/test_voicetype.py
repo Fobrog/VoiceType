@@ -129,6 +129,124 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(loaded.idle_unload_minutes, 10)
             self.assertTrue(loaded.auto_enter)
 
+    def test_hud_fields_roundtrip_and_corrupted_field_resilience(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            cfg_path = td_path / "config.json"
+            bak_path = td_path / "config.json.bak"
+
+            # 1. Full roundtrip of all 9 new HUD fields + hud_animation="none" + model_size + .bak creation
+            orig = AppConfig(
+                model_size="tinyasr-en-ru-uk",
+                hud_show_mic=False,
+                hud_show_text=False,
+                hud_show_hotkey=False,
+                hud_show_timer=True,
+                hud_show_lang=True,
+                hud_glow=False,
+                hud_size="wide",
+                hud_shape="rounded",
+                hud_opacity=75,
+                hud_animation="none",
+                hud_position="top",
+            )
+            orig.save(cfg_path)
+            self.assertTrue(cfg_path.exists())
+            self.assertTrue(bak_path.exists())
+
+            loaded = AppConfig.load(cfg_path)
+            self.assertEqual(loaded.model_size, "tinyasr-en-ru-uk")
+            self.assertFalse(loaded.hud_show_mic)
+            self.assertFalse(loaded.hud_show_text)
+            self.assertFalse(loaded.hud_show_hotkey)
+            self.assertTrue(loaded.hud_show_timer)
+            self.assertTrue(loaded.hud_show_lang)
+            self.assertFalse(loaded.hud_glow)
+            self.assertEqual(loaded.hud_size, "wide")
+            self.assertEqual(loaded.hud_shape, "rounded")
+            self.assertEqual(loaded.hud_opacity, 75)
+            self.assertEqual(loaded.hud_animation, "none")
+            self.assertEqual(loaded.hud_position, "top")
+            opts = loaded.hud_options_dict()
+            self.assertEqual(
+                set(opts.keys()),
+                {
+                    "hud_show_mic",
+                    "hud_show_text",
+                    "hud_show_hotkey",
+                    "hud_show_timer",
+                    "hud_show_lang",
+                    "hud_glow",
+                    "hud_size",
+                    "hud_shape",
+                    "hud_opacity",
+                    "hud_animation",
+                    "hud_position",
+                },
+            )
+            self.assertEqual(opts["hud_opacity"], 75)
+            self.assertEqual(opts["hud_shape"], "rounded")
+            self.assertEqual(opts["hud_animation"], "none")
+
+            # 2. UTF-8 BOM + corrupted unrelated fields MUST preserve model_size cleanly
+            corrupted_payload = {
+                "model_size": "gigaam-v4-e2e-rnnt",
+                "hud_opacity": "not-a-number",
+                "hud_show_mic": ["bad", "type"],
+                "hud_show_timer": "true",
+                "hud_show_lang": 1,
+                "hud_size": "gigantic",
+                "hud_shape": "triangle",
+                "hud_animation": "laser_beam",
+                "idle_unload_minutes": "oops",
+                "floating_x": "NaN",
+                "word_replacements": "not-a-list",
+            }
+            cfg_path.write_text(json.dumps(corrupted_payload), encoding="utf-8-sig")
+            recovered = AppConfig.load(cfg_path)
+            self.assertEqual(recovered.model_size, "gigaam-v4-e2e-rnnt")
+            self.assertEqual(recovered.hud_opacity, 95)
+            self.assertTrue(recovered.hud_show_mic)
+            self.assertTrue(recovered.hud_show_timer)
+            self.assertTrue(recovered.hud_show_lang)
+            self.assertEqual(recovered.hud_size, "medium")
+            self.assertEqual(recovered.hud_shape, "pill")
+            self.assertEqual(recovered.hud_animation, "dot_scope")
+            self.assertEqual(recovered.idle_unload_minutes, AppConfig().idle_unload_minutes)
+            self.assertIsNone(recovered.floating_x)
+            self.assertEqual(recovered.word_replacements, [])
+
+            # Opacity clamping on out-of-range ints
+            cfg_path.write_text(json.dumps({"model_size": "gigaam-v4-e2e-rnnt", "hud_opacity": 10}), encoding="utf-8")
+            self.assertEqual(AppConfig.load(cfg_path).hud_opacity, 40)
+            cfg_path.write_text(json.dumps({"model_size": "gigaam-v4-e2e-rnnt", "hud_opacity": 250}), encoding="utf-8")
+            self.assertEqual(AppConfig.load(cfg_path).hud_opacity, 100)
+
+            # 3. Truncated/broken primary config.json automatically recovers model_size from config.json.bak
+            AppConfig(model_size="tinyasr-en-ru-uk", hud_shape="bar", hud_opacity=80).save(cfg_path)
+            cfg_path.write_text("{truncated json...", encoding="utf-8")
+            from_bak = AppConfig.load(cfg_path)
+            self.assertEqual(from_bak.model_size, "tinyasr-en-ru-uk")
+            self.assertEqual(from_bak.hud_shape, "bar")
+            self.assertEqual(from_bak.hud_opacity, 80)
+
+            # 4. Missing primary config.json recovers from config.json.bak and heals primary file
+            cfg_path.unlink()
+            healed = AppConfig.load(cfg_path)
+            self.assertEqual(healed.model_size, "tinyasr-en-ru-uk")
+            self.assertTrue(cfg_path.exists())
+
+            # 5. Direct __post_init__ whitespace strip & empty-string fallback
+            self.assertEqual(AppConfig(model_size="  gigaam-v4-e2e-rnnt  ").model_size, "gigaam-v4-e2e-rnnt")
+            self.assertEqual(AppConfig(model_size="").model_size, "large-v3-turbo-int8")
+
+        # 6. Installer setup.iss protects user config.json & config.json.bak across upgrades
+        iss_text = (APP_DIR / "packaging" / "setup.iss").read_text(encoding="utf-8-sig")
+        self.assertIn('Excludes: "config.json,config.json.bak', iss_text)
+        self.assertIn("FileExists(CfgPath + '.bak')", iss_text)
+
 
 class TestHotkeys(unittest.TestCase):
     def test_layout_independent_vk_mapping(self) -> None:
@@ -1123,6 +1241,435 @@ class TestUI(unittest.TestCase):
         finally:
             set_language(prev_lang)
 
+    def test_floating_button_hud_customization_sizing_and_rendering(self) -> None:
+        from voicetype.ui.floating_button import HUD_ANIMATIONS, HUD_SHAPES, HUD_SIZES
+        from voicetype.ui.theme import resolve_theme
+
+        self.assertIn("none", HUD_ANIMATIONS)
+        self.assertEqual(HUD_SIZES, ("compact", "medium", "wide"))
+        self.assertEqual(HUD_SHAPES, ("pill", "rounded", "bar"))
+
+        prev_lang = get_language()
+        set_language("ru")
+        try:
+            btn = FloatingMicButton("Правый Ctrl", theme=resolve_theme("midnight"))
+            std_w, std_h = btn.width(), btn.height()
+            self.assertEqual((std_w, std_h), (214, 54))
+
+            # No Mic reclaims left badge space cleanly
+            btn.apply_hud_options({"hud_show_mic": False})
+            self.assertLess(btn.width(), std_w)
+
+            # Wave-Only Compact shrinks tightly (~128x38)
+            btn.apply_hud_options(
+                {
+                    "hud_show_mic": False,
+                    "hud_show_text": False,
+                    "hud_show_hotkey": False,
+                    "hud_size": "compact",
+                    "hud_shape": "pill",
+                    "hud_animation": "wave",
+                }
+            )
+            self.assertLessEqual(btn.width(), 140)
+            self.assertLessEqual(btn.height(), 42)
+            cr = btn._close_button_rect()
+            self.assertGreaterEqual(cr.left(), 0.0)
+            self.assertLessEqual(cr.right(), float(btn.width()))
+
+            # Minimal dot (no mic, no text, anim="none") stays ultra-compact & centers close rect on hover
+            btn.apply_hud_options({"hud_animation": "none"})
+            self.assertLess(btn.width(), 80)
+            cr_min = btn._close_button_rect()
+            self.assertGreaterEqual(cr_min.left(), 0.0)
+            self.assertLessEqual(cr_min.right(), float(btn.width()))
+            self.assertAlmostEqual(cr_min.center().x(), btn.width() / 2.0, delta=1.0)
+
+            # anim="none" + text expands width to fit localized recording status cleanly alongside pulse dot
+            btn.apply_hud_options({"hud_show_mic": True, "hud_show_text": True, "hud_show_timer": True, "hud_size": "medium", "hud_animation": "none"})
+            self.assertGreaterEqual(btn.width(), 240)
+
+            # Size progression: compact < medium < wide
+            widths = []
+            for sz in ("compact", "medium", "wide"):
+                btn.apply_hud_options(
+                    {
+                        "hud_show_mic": True,
+                        "hud_show_text": True,
+                        "hud_show_hotkey": True,
+                        "hud_show_timer": False,
+                        "hud_show_lang": False,
+                        "hud_size": sz,
+                        "hud_shape": "pill",
+                        "hud_animation": "dot_scope",
+                    }
+                )
+                widths.append(btn.width())
+            self.assertLess(widths[0], widths[1])
+            self.assertLess(widths[1], widths[2])
+
+            # Timer & language badge expand width cleanly; active language normalization works
+            base_w = btn.width()
+            btn.set_active_language("ru")
+            self.assertEqual(btn._display_lang_code(), "RU")
+            btn.set_active_language("ru_en")
+            self.assertEqual(btn._display_lang_code(), "RU/EN")
+            btn.set_active_language("auto_all")
+            self.assertEqual(btn._display_lang_code(), "AUTO")
+            btn.set_active_language("en")
+            self.assertEqual(btn._display_lang_code(), "EN")
+
+            btn.apply_hud_options({"hud_show_timer": True, "hud_show_lang": True, "hud_shape": "rounded"})
+            self.assertGreater(btn.width(), base_w)
+
+            # Thin edge bar shape stays ultra-slim across all 3 sizes and keeps close rect strictly inside inner bar
+            for sz in ("compact", "medium", "wide"):
+                btn.apply_hud_options({"hud_shape": "bar", "hud_size": sz})
+                self.assertLessEqual(btn.height(), 20)
+                self.assertGreaterEqual(btn.width(), 130)
+                cr_bar = btn._close_button_rect()
+                self.assertGreaterEqual(cr_bar.top(), 2.0)
+                self.assertLessEqual(cr_bar.bottom(), float(btn.height()) - 2.0)
+
+            # Opacity clamping & spring appear_t multiplication
+            btn.apply_hud_options({"hud_shape": "pill", "hud_opacity": 15})
+            self.assertEqual(btn._hud_opacity, 40)
+            btn.apply_hud_options({"hud_opacity": 250})
+            self.assertEqual(btn._hud_opacity, 100)
+            btn.apply_hud_options({"hud_opacity": 60})
+            self.assertEqual(btn._hud_opacity, 60)
+            btn._appear_t = 0.5
+            self.assertAlmostEqual(btn._effective_opacity(), 0.30, places=3)
+            btn._appear_t = 1.0
+            self.assertAlmostEqual(btn._effective_opacity(), 0.60, places=3)
+
+            # Render sweep across presets, animations, glow=False, hotkey=False, states & Dark/Light/Stealth themes
+            themes = [
+                resolve_theme("midnight"),
+                resolve_theme("light"),
+                resolve_theme("obsidian", recording="#111114"),
+                resolve_theme("light", recording="#FFFFFF"),
+            ]
+            combos = [
+                {"hud_show_mic": True, "hud_show_text": True, "hud_show_hotkey": False, "hud_glow": False, "hud_shape": "pill", "hud_size": "medium", "hud_animation": "dot_scope", "hud_show_timer": False, "hud_show_lang": False},
+                {"hud_show_mic": False, "hud_show_text": True, "hud_show_hotkey": True, "hud_glow": True, "hud_shape": "pill", "hud_size": "medium", "hud_animation": "wave", "hud_show_timer": False, "hud_show_lang": False},
+                {"hud_show_mic": False, "hud_show_text": False, "hud_show_hotkey": False, "hud_glow": True, "hud_shape": "pill", "hud_size": "compact", "hud_animation": "wave", "hud_show_timer": False, "hud_show_lang": False},
+                {"hud_show_mic": False, "hud_show_text": False, "hud_show_hotkey": False, "hud_glow": False, "hud_shape": "bar", "hud_size": "wide", "hud_animation": "bars", "hud_show_timer": False, "hud_show_lang": False},
+                {"hud_show_mic": True, "hud_show_text": True, "hud_show_hotkey": True, "hud_glow": True, "hud_shape": "rounded", "hud_size": "wide", "hud_animation": "none", "hud_show_timer": True, "hud_show_lang": True},
+            ]
+            for th in themes:
+                btn.apply_theme(th)
+                for opts in combos:
+                    btn.apply_hud_options(opts)
+                    for st in (
+                        FloatingMicButton.STATE_IDLE,
+                        FloatingMicButton.STATE_RECORDING,
+                        FloatingMicButton.STATE_TRANSCRIBING,
+                        FloatingMicButton.STATE_LOADING,
+                        FloatingMicButton.STATE_DONE,
+                        FloatingMicButton.STATE_ERROR,
+                    ):
+                        if st == FloatingMicButton.STATE_RECORDING:
+                            btn.set_recording_preview(True)
+                            btn._tick_animation()
+                        else:
+                            btn.set_recording_preview(False)
+                            btn.set_state(st)
+                        btn._hovered = (st == FloatingMicButton.STATE_IDLE)
+                        pix = btn.grab()
+                        self.assertFalse(pix.isNull())
+                        dpr = max(1.0, float(pix.devicePixelRatio()))
+                        self.assertAlmostEqual(pix.width() / dpr, float(btn.width()), delta=1.5)
+                        self.assertAlmostEqual(pix.height() / dpr, float(btn.height()), delta=1.5)
+
+            btn.close()
+            btn.deleteLater()
+            _QT_APP.processEvents()
+        finally:
+            set_language(prev_lang)
+
+    def test_settings_dialog_hud_controls_presets_live_preview_and_save(self) -> None:
+        from voicetype.ui.settings_dialog import HUD_PRESETS, HUD_PRESET_ORDER
+
+        expected_11_keys = {
+            "hud_show_mic",
+            "hud_show_text",
+            "hud_show_hotkey",
+            "hud_show_timer",
+            "hud_show_lang",
+            "hud_glow",
+            "hud_size",
+            "hud_shape",
+            "hud_opacity",
+            "hud_animation",
+            "hud_position",
+        }
+        prev_lang = get_language()
+        set_language("en")
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                cfg_path = Path(td) / "config.json"
+                dlg = SettingsDialog(AppConfig(ui_language="en", model_size="parakeet-tdt-0.6b-v3"), "GPU")
+                emitted: list[dict] = []
+                dlg.hud_preview_changed.connect(emitted.append)
+                self.assertEqual(len(emitted), 0)
+
+                # All 5 quick presets emit hud_preview_changed ONCE with all 11 keys & sync checked chip
+                for pkey in HUD_PRESET_ORDER:
+                    before = len(emitted)
+                    dlg._hud_preset_btns[pkey].click()
+                    self.assertEqual(len(emitted), before + 1)
+                    payload = emitted[-1]
+                    self.assertEqual(set(payload.keys()), expected_11_keys)
+                    for k, expected_v in HUD_PRESETS[pkey].items():
+                        self.assertEqual(payload[k], expected_v, f"Preset {pkey} mismatch for {k}")
+                    for k_btn, chip in dlg._hud_preset_btns.items():
+                        self.assertEqual(chip.isChecked(), k_btn == pkey)
+
+                # Clicking an already-active preset chip keeps it checked (never unchecks to blank)
+                dlg._hud_preset_btns["pro_hud"].click()
+                self.assertTrue(dlg._hud_preset_btns["pro_hud"].isChecked())
+
+                # Reset to Standard first so EVERY one of the 11 individual HUD controls changes state
+                dlg.apply_hud_preset("standard")
+                before = len(emitted)
+                dlg._hud_show_mic_cb.setChecked(False)
+                dlg._hud_show_text_cb.setChecked(False)
+                dlg._hud_show_hotkey_cb.setChecked(False)
+                dlg._hud_show_timer_cb.setChecked(True)
+                dlg._hud_show_lang_cb.setChecked(True)
+                dlg._hud_glow_cb.setChecked(False)
+                dlg._select_combo_data(dlg._hud_size_combo, "compact")
+                dlg._select_combo_data(dlg._hud_shape_combo, "rounded")
+                dlg._select_combo_data(dlg._hud_anim_combo, "none")
+                dlg._select_combo_data(dlg._hud_pos_combo, "top")
+                dlg._hud_opacity_ctrl.setValue(65)
+                self.assertEqual(len(emitted) - before, 11)
+                self.assertFalse(any(chip.isChecked() for chip in dlg._hud_preset_btns.values()))
+
+                # Search finds HUD preset strip and individual HUD toggles
+                dlg._search_edit.setText("pro hud")
+                self.assertEqual(dlg._nav.currentRow(), 1)
+                self.assertFalse(dlg._hud_presets_wrap.isHidden())
+                dlg._search_edit.setText("opacity")
+                self.assertEqual(dlg._nav.currentRow(), 1)
+                dlg._search_edit.clear()
+
+                # Saving persists all 9 HUD fields + animation/position + model_size, and reopen restores them
+                saved_cfgs: list[AppConfig] = []
+                dlg.config_saved.connect(saved_cfgs.append)
+                dlg._on_save()
+                self.assertEqual(len(saved_cfgs), 1)
+                scfg = saved_cfgs[0]
+                self.assertEqual(scfg.model_size, "parakeet-tdt-0.6b-v3")
+                self.assertFalse(scfg.hud_show_mic)
+                self.assertFalse(scfg.hud_show_text)
+                self.assertFalse(scfg.hud_show_hotkey)
+                self.assertTrue(scfg.hud_show_timer)
+                self.assertTrue(scfg.hud_show_lang)
+                self.assertFalse(scfg.hud_glow)
+                self.assertEqual(scfg.hud_size, "compact")
+                self.assertEqual(scfg.hud_shape, "rounded")
+                self.assertEqual(scfg.hud_opacity, 65)
+                self.assertEqual(scfg.hud_animation, "none")
+                self.assertEqual(scfg.hud_position, "top")
+
+                scfg.save(cfg_path)
+                reloaded = AppConfig.load(cfg_path)
+                dlg2 = SettingsDialog(reloaded, "GPU")
+                self.assertEqual(dlg2.current_hud_options(), reloaded.hud_options_dict())
+                self.assertEqual(dlg2._model_combo.currentData(), "parakeet-tdt-0.6b-v3")
+
+                dlg.close()
+                dlg.deleteLater()
+                dlg2.close()
+                dlg2.deleteLater()
+                _QT_APP.processEvents()
+        finally:
+            set_language(prev_lang)
+
+    def test_last_model_persistence_across_settings_and_voice_controller_startup(self) -> None:
+        from PySide6.QtCore import QTimer
+        from voicetype.app import VoiceController
+
+        prev_lang = get_language()
+        prev_sheet = _QT_APP.styleSheet()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                td_path = Path(td)
+                cfg_path = td_path / "config.json"
+                hist_path = td_path / "history.json"
+
+                # 1. SettingsDialog preserves language-specific & custom models under ui_language="auto"
+                #    and across speech/priority language switches, downloads, and empty-combo edge cases
+                for sys_lang in ("ru", "en"):
+                    with patch("voicetype.i18n.detect_system_language", return_value=sys_lang):
+                        set_language("auto")
+                        dlg = SettingsDialog(
+                            AppConfig(
+                                ui_language="auto",
+                                language="keyboard",
+                                priority_language="ru",
+                                model_size="tinyasr-en-ru-uk",
+                            ),
+                            "tinyasr-en-ru-uk • ONNX",
+                        )
+                        self.assertEqual(dlg._model_combo.currentData(), "tinyasr-en-ru-uk")
+                        # Switching speech language or priority language must NOT reset selected model
+                        dlg._select_combo_data(dlg._lang_combo, "auto")
+                        self.assertEqual(dlg._model_combo.currentData(), "tinyasr-en-ru-uk")
+                        dlg._select_combo_data(dlg._prio_lang_combo, "de")
+                        self.assertEqual(dlg._model_combo.currentData(), "tinyasr-en-ru-uk")
+                        dlg._select_combo_data(dlg._lang_combo, "en")
+                        self.assertEqual(dlg._model_combo.currentData(), "tinyasr-en-ru-uk")
+
+                        # Empty-combo guard: _on_save() must never write None or "" to model_size
+                        dlg._model_combo.clear()
+                        saved: list[AppConfig] = []
+                        dlg.config_saved.connect(saved.append)
+                        dlg._on_save()
+                        self.assertEqual(saved[-1].model_size, "tinyasr-en-ru-uk")
+                        dlg.close()
+                        dlg.deleteLater()
+
+                # Custom/non-catalog model_size survives open -> save -> reopen
+                set_language("en")
+                custom_dlg = SettingsDialog(AppConfig(ui_language="en", model_size="my-custom-ct2-model"), "GPU")
+                self.assertEqual(custom_dlg._model_combo.currentData(), "my-custom-ct2-model")
+                saved_custom: list[AppConfig] = []
+                custom_dlg.config_saved.connect(saved_custom.append)
+                custom_dlg._on_save()
+                self.assertEqual(saved_custom[-1].model_size, "my-custom-ct2-model")
+                custom_dlg.close()
+                custom_dlg.deleteLater()
+
+                # Download completion followed by Save persists newly selected downloaded model
+                set_language("ru")
+                with patch("voicetype.ui.settings_dialog.get_model_download_status", return_value=(True, 240_000_000)):
+                    dl_dlg = SettingsDialog(AppConfig(ui_language="ru", model_size="tinyasr-en-ru-uk"), "ONNX")
+                    dl_dlg._select_combo_data(dl_dlg._model_combo, "gigaam-v4-e2e-rnnt")
+                    dl_dlg._downloading_model = "gigaam-v4-e2e-rnnt"
+                    dl_dlg._on_model_dl_done("gigaam-v4-e2e-rnnt")
+                    saved_dl: list[AppConfig] = []
+                    dl_dlg.config_saved.connect(saved_dl.append)
+                    dl_dlg._on_save()
+                    self.assertEqual(saved_dl[-1].model_size, "gigaam-v4-e2e-rnnt")
+                    dl_dlg.close()
+                    dl_dlg.deleteLater()
+
+                # 2. VoiceController startup loads last chosen model & HUD options from config.json,
+                #    handles live HUD preview + Cancel revert, guards empty model, and saves new model atomically
+                initial_cfg = AppConfig(
+                    model_size="tinyasr-en-ru-uk",
+                    ui_language="ru",
+                    floating_mode="hidden",
+                    hud_shape="rounded",
+                    hud_size="wide",
+                    hud_show_timer=True,
+                    hud_show_lang=True,
+                    hud_opacity=80,
+                )
+                initial_cfg.save(cfg_path)
+
+                orig_load = AppConfig.load.__func__
+                orig_save = AppConfig.save
+                load_calls: list[str] = []
+
+                def fake_load_async(ctrl_self, **_kw):
+                    load_calls.append(ctrl_self._config.model_size)
+
+                ctrl = None
+                try:
+                    with (
+                        patch.object(AppConfig, "load", classmethod(lambda cls, path=cfg_path: orig_load(cls, path))),
+                        patch.object(AppConfig, "save", lambda self_cfg, path=cfg_path: orig_save(self_cfg, path)),
+                        patch("voicetype.app.CONFIG_PATH", cfg_path),
+                        patch("voicetype.app.HISTORY_PATH", hist_path),
+                        patch("voicetype.app.AudioRecorder.warm_up", return_value=None),
+                        patch("voicetype.app.GlobalHotkeyManager.start", return_value=None),
+                        patch("voicetype.app.VoiceTray.show", return_value=None),
+                        patch("voicetype.app.set_autostart", return_value=None),
+                        patch.object(QTimer, "singleShot", staticmethod(lambda *_a, **_kw: None)),
+                        patch.object(VoiceController, "_load_model_async", fake_load_async),
+                    ):
+                        ctrl = VoiceController(_QT_APP)
+                        ctrl._state = "idle"
+
+                        # Startup restored saved model_size and all HUD options into FloatingMicButton
+                        self.assertEqual(ctrl._config.model_size, "tinyasr-en-ru-uk")
+                        self.assertEqual(load_calls, ["tinyasr-en-ru-uk"])
+                        self.assertEqual(ctrl._floating._hud_shape, "rounded")
+                        self.assertEqual(ctrl._floating._hud_size, "wide")
+                        self.assertTrue(ctrl._floating._hud_show_timer)
+                        self.assertTrue(ctrl._floating._hud_show_lang)
+                        self.assertEqual(ctrl._floating._hud_opacity, 80)
+
+                        # Live HUD preview updates FloatingMicButton temporarily; Cancel reverts cleanly
+                        ctrl._on_hud_preview_changed(
+                            {
+                                "hud_shape": "bar",
+                                "hud_size": "compact",
+                                "hud_opacity": 55,
+                                "hud_show_mic": False,
+                                "hud_show_text": False,
+                                "hud_show_hotkey": False,
+                                "hud_show_timer": False,
+                                "hud_show_lang": False,
+                                "hud_glow": False,
+                                "hud_animation": "wave",
+                                "hud_position": "top",
+                            }
+                        )
+                        self.assertEqual(ctrl._floating._hud_shape, "bar")
+                        self.assertEqual(ctrl._floating._hud_opacity, 55)
+                        self.assertTrue(ctrl._floating._recording_preview_active)
+
+                        ctrl._on_settings_closed()
+                        self.assertEqual(ctrl._floating._hud_shape, "rounded")
+                        self.assertEqual(ctrl._floating._hud_opacity, 80)
+                        self.assertFalse(ctrl._floating._recording_preview_active)
+
+                        # Empty model_size guard in _apply_new_config cannot overwrite saved model
+                        bad_cfg = AppConfig(model_size="tinyasr-en-ru-uk")
+                        bad_cfg.model_size = ""
+                        ctrl._apply_new_config(bad_cfg)
+                        self.assertEqual(ctrl._config.model_size, "tinyasr-en-ru-uk")
+
+                        # Saving a new model persists immediately so next startup selects it
+                        next_cfg = AppConfig(
+                            model_size="gigaam-v4-e2e-rnnt",
+                            ui_language="ru",
+                            floating_mode="hidden",
+                            hud_shape="bar",
+                            hud_opacity=70,
+                        )
+                        ctrl._apply_new_config(next_cfg)
+                        self.assertEqual(ctrl._config.model_size, "gigaam-v4-e2e-rnnt")
+                        self.assertEqual(load_calls[-1], "gigaam-v4-e2e-rnnt")
+
+                        # Simulated app restart: fresh AppConfig.load() gets last chosen model & HUD settings
+                        restarted = orig_load(AppConfig, cfg_path)
+                        self.assertEqual(restarted.model_size, "gigaam-v4-e2e-rnnt")
+                        self.assertEqual(restarted.hud_shape, "bar")
+                        self.assertEqual(restarted.hud_opacity, 70)
+                finally:
+                    if ctrl is not None:
+                        ctrl._fg_timer.stop()
+                        ctrl._idle_timer.stop()
+                        ctrl._preview_pill_timer.stop()
+                        ctrl._hotkeys.stop()
+                        ctrl._recorder.close()
+                        ctrl._progress_win.close()
+                        ctrl._progress_win.deleteLater()
+                        ctrl._tray.hide()
+                        ctrl._tray.deleteLater()
+                        ctrl._floating.close()
+                        ctrl._floating.deleteLater()
+                    _QT_APP.processEvents()
+        finally:
+            _QT_APP.setStyleSheet(prev_sheet)
+            set_language(prev_lang)
+
 
 
 class TestUpdaterAndUninstall(unittest.TestCase):
@@ -1687,6 +2234,84 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         sdlg.close()
         sdlg.deleteLater()
         _QT_APP.processEvents()
+
+    def test_hud_preview_stage_and_segmented_constructor_sync(self) -> None:
+        prev_lang = get_language()
+        set_language("ru")
+        try:
+            dlg = SettingsDialog(
+                AppConfig(ui_language="ru", hud_shape="pill", hud_size="medium", hud_opacity=95),
+                "tinyasr-en-ru-uk • ONNX",
+            )
+            stage = dlg._hud_preview_stage
+            pill = stage.preview_pill
+            self.assertTrue(pill._embedded)
+            self.assertEqual(stage.preview_state, "recording")
+
+            # Live preview state switcher cycles all 4 states cleanly and renders without errors
+            for st_key, expected_state in (
+                ("idle", FloatingMicButton.STATE_IDLE),
+                ("recording", FloatingMicButton.STATE_RECORDING),
+                ("transcribing", FloatingMicButton.STATE_TRANSCRIBING),
+                ("done", FloatingMicButton.STATE_DONE),
+            ):
+                stage.set_preview_state(st_key)
+                self.assertEqual(stage.preview_state, st_key)
+                self.assertEqual(pill._state, expected_state)
+                self.assertFalse(stage.grab().isNull())
+
+            # Clicking segmented constructor buttons updates combos, preview pill, and emits hud_preview_changed
+            emitted: list[dict] = []
+            dlg.hud_preview_changed.connect(emitted.append)
+
+            dlg._hud_seg_btns["hud_shape"]["bar"].click()
+            self.assertEqual(dlg._hud_shape_combo.currentData(), "bar")
+            self.assertEqual(pill._hud_shape, "bar")
+            self.assertEqual(pill.height(), 16)
+            self.assertIn("16 px", stage._meta_lbl.text())
+
+            dlg.apply_hud_preset("thin_bar")
+            self.assertEqual(pill._hud_shape, "bar")
+            self.assertEqual(pill._hud_size, "compact")
+            self.assertEqual(pill.height(), 14)
+            self.assertIn("14 px", stage._meta_lbl.text())
+
+            dlg._hud_seg_btns["hud_size"]["wide"].click()
+            self.assertEqual(dlg._hud_size_combo.currentData(), "wide")
+            self.assertEqual(pill._hud_size, "wide")
+
+            dlg._hud_seg_btns["hud_animation"]["bars"].click()
+            self.assertEqual(dlg._hud_anim_combo.currentData(), "bars")
+            self.assertEqual(pill._anim_style, "bars")
+            self.assertGreaterEqual(len(emitted), 3)
+
+            # Applying a HUD preset syncs segmented buttons + preview pill + live meta readout
+            dlg.apply_hud_preset("wave_only")
+            self.assertTrue(dlg._hud_seg_btns["hud_size"]["compact"].isChecked())
+            self.assertTrue(dlg._hud_seg_btns["hud_shape"]["pill"].isChecked())
+            self.assertFalse(pill._hud_show_mic)
+            self.assertFalse(pill._hud_show_text)
+            self.assertEqual(pill.width(), 128)
+            self.assertEqual(pill.height(), 38)
+
+            # Switching theme updates the preview stage & embedded pill (light + dark)
+            dlg.apply_theme_preset("light")
+            self.assertTrue(stage._theme.is_light)
+            self.assertTrue(pill._theme.is_light)
+            self.assertFalse(stage.grab().isNull())
+
+            # Search jumps to Appearance tab for visibility/position/shape keywords
+            dlg._nav.setCurrentRow(0)
+            dlg._search_edit.setText("position")
+            self.assertEqual(dlg._nav.currentRow(), 1)
+            self.assertFalse(stage.isHidden())
+            dlg._search_edit.clear()
+
+            dlg.close()
+            dlg.deleteLater()
+            _QT_APP.processEvents()
+        finally:
+            set_language(prev_lang)
 
     def test_models_and_speech_presets_filtered_by_ui_language(self) -> None:
         from voicetype.ui.settings_dialog import _models_list

@@ -300,6 +300,30 @@ def make_line_pixmap(name: str, color_hex: str, size: int = 16, dpr: float = 2.0
         p.drawLine(QPointF(14.5, 10.0), QPointF(18.5, 10.0))
         p.drawLine(QPointF(5.5, 18.0), QPointF(5.5, 14.0))
         p.drawLine(QPointF(5.5, 14.0), QPointF(9.5, 14.0))
+    elif name == "clock":
+        p.drawEllipse(QRectF(3.6, 3.6, 16.8, 16.8))
+        p.drawLine(QPointF(12.0, 7.6), QPointF(12.0, 12.2))
+        p.drawLine(QPointF(12.0, 12.2), QPointF(15.4, 14.2))
+    elif name == "shapes":
+        p.drawRoundedRect(QRectF(3.2, 7.0, 17.6, 10.0), 5.0, 5.0)
+        p.setBrush(col)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(8.2, 12.0), 1.8, 1.8)
+    elif name == "resize":
+        p.drawLine(QPointF(4.5, 12.0), QPointF(19.5, 12.0))
+        p.drawLine(QPointF(7.8, 8.6), QPointF(4.5, 12.0))
+        p.drawLine(QPointF(7.8, 15.4), QPointF(4.5, 12.0))
+        p.drawLine(QPointF(16.2, 8.6), QPointF(19.5, 12.0))
+        p.drawLine(QPointF(16.2, 15.4), QPointF(19.5, 12.0))
+    elif name == "opacity":
+        p.drawEllipse(QRectF(4.0, 4.0, 16.0, 16.0))
+        p.setBrush(col)
+        p.setPen(Qt.PenStyle.NoPen)
+        half = QPainterPath()
+        half.moveTo(12.0, 4.0)
+        half.arcTo(QRectF(4.0, 4.0, 16.0, 16.0), 90, -180)
+        half.closeSubpath()
+        p.drawPath(half)
     else:
         # Subtle dot fallback
         p.setBrush(col)

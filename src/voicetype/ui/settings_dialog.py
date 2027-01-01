@@ -64,6 +64,7 @@ from voicetype.i18n import (
 from voicetype.system.hotkeys import format_hotkey, key_to_token
 from voicetype.system.text_input import is_autostart_enabled, set_clipboard_text
 from voicetype.system.uninstall import format_size, get_cleanup_sizes
+from voicetype.ui.hud_preview import HudPreviewStage
 from voicetype.ui.icons import make_app_icon, make_app_pixmap, make_line_icon, make_line_pixmap
 from voicetype.ui.theme import (
     DEFAULT_THEME_PRESET,
@@ -457,6 +458,12 @@ QPushButton#PresetBtn:hover {{
     color: {th.text};
     border-color: {th.border_strong};
 }}
+QPushButton#PresetBtn:checked {{
+    background-color: {th.nav_active_bg};
+    border: 1.5px solid {th.accent};
+    color: {th.text};
+    font-weight: 600;
+}}
 QPushButton#SoundChip {{
     background-color: {th.input_bg};
     border: 1px solid {th.border};
@@ -745,11 +752,11 @@ def _models_list(
     sl = (speech_lang or "").strip().lower()
     if sl == "ru_en":
         relevant_langs.update({"ru", "en"})
-    elif sl == "auto":
+    elif sl in ("auto", "keyboard"):
         pl = (priority_lang or "").strip().lower()
         if pl and pl != "auto":
             relevant_langs.add(pl)
-    elif sl and sl not in ("keyboard", "auto_all"):
+    elif sl and sl != "auto_all":
         relevant_langs.add(sl)
 
     return [
@@ -784,11 +791,100 @@ def _floating_modes_list():
     ]
 
 
+HUD_PRESET_ORDER: tuple[str, ...] = (
+    "standard",
+    "no_mic",
+    "wave_only",
+    "thin_bar",
+    "pro_hud",
+)
+
+HUD_PRESETS: dict[str, dict[str, object]] = {
+    "standard": {
+        "hud_show_mic": True,
+        "hud_show_text": True,
+        "hud_show_hotkey": True,
+        "hud_show_timer": False,
+        "hud_show_lang": False,
+        "hud_glow": True,
+        "hud_size": "medium",
+        "hud_shape": "pill",
+        "hud_animation": "dot_scope",
+        "hud_opacity": 95,
+    },
+    "no_mic": {
+        "hud_show_mic": False,
+        "hud_show_text": True,
+        "hud_show_hotkey": True,
+        "hud_show_timer": False,
+        "hud_show_lang": False,
+        "hud_glow": True,
+        "hud_size": "medium",
+        "hud_shape": "pill",
+        "hud_animation": "dot_scope",
+        "hud_opacity": 95,
+    },
+    "wave_only": {
+        "hud_show_mic": False,
+        "hud_show_text": False,
+        "hud_show_hotkey": False,
+        "hud_show_timer": False,
+        "hud_show_lang": False,
+        "hud_glow": True,
+        "hud_size": "compact",
+        "hud_shape": "pill",
+        "hud_animation": "wave",
+        "hud_opacity": 95,
+    },
+    "thin_bar": {
+        "hud_show_mic": False,
+        "hud_show_text": False,
+        "hud_show_hotkey": False,
+        "hud_show_timer": False,
+        "hud_show_lang": False,
+        "hud_glow": True,
+        "hud_size": "compact",
+        "hud_shape": "bar",
+        "hud_animation": "wave",
+        "hud_opacity": 90,
+    },
+    "pro_hud": {
+        "hud_show_mic": True,
+        "hud_show_text": True,
+        "hud_show_hotkey": True,
+        "hud_show_timer": True,
+        "hud_show_lang": True,
+        "hud_glow": True,
+        "hud_size": "wide",
+        "hud_shape": "rounded",
+        "hud_animation": "dot_scope",
+        "hud_opacity": 95,
+    },
+}
+
+
 def _hud_animations_list():
     return [
         ("dot_scope", t("hud_anim_dot_scope")),
         ("wave", t("hud_anim_wave")),
         ("bars", t("hud_anim_bars")),
+        ("none", t("hud_anim_none")),
+    ]
+
+
+def _hud_sizes_list():
+    return [
+        ("compact", t("hud_size_compact")),
+        ("medium", t("hud_size_medium")),
+        ("wide", t("hud_size_wide")),
+    ]
+
+
+def _hud_shapes_list():
+    return [
+        ("pill", t("hud_shape_pill")),
+        ("rounded", t("hud_shape_rounded")),
+        ("bar", t("hud_shape_bar")),
     ]
 
 
@@ -915,6 +1011,7 @@ class SettingsDialog(FramelessDialog):
     config_saved = Signal(object)
     theme_preview_changed = Signal(object)
     recording_preview_changed = Signal(object)
+    hud_preview_changed = Signal(dict)
     hotkey_capture_changed = Signal(bool)
     uninstall_requested = Signal(bool, bool)
     check_updates_requested = Signal()
@@ -982,6 +1079,15 @@ class SettingsDialog(FramelessDialog):
         self._color_btns: dict[str, QPushButton] = {}
         self._theme_cards: dict[str, ThemeSwatchCard] = {}
         self._rec_color_dots: dict[str, ColorDotButton] = {}
+        self._hud_rec_dots: dict[str, ColorDotButton] = {}
+        self._hud_preset_btns: dict[str, QPushButton] = {}
+        self._hud_seg_btns: dict[str, dict[str, QPushButton]] = {
+            "hud_size": {},
+            "hud_shape": {},
+            "hud_animation": {},
+        }
+        self._hud_rows: list[SettingRow] = []
+        self._suppress_hud_preview: bool = False
         self._sound_chips: dict[str, QPushButton] = {}
         self._all_toggles: list[ToggleSwitch] = []
         self._all_combos: list[ChevronComboBox] = []
@@ -1468,11 +1574,362 @@ class SettingsDialog(FramelessDialog):
         lay.addStretch(1)
         return page
 
-    # --- Page 1: Appearance, Interactive Theme Grid & HUD ---
+    # --- Page 1: Visual Bottom HUD Constructor, Interactive Theme Grid & Interface ---
+
+    def _make_hud_seg_group(
+        self,
+        opt_key: str,
+        items: list[tuple[str, str]],
+        combo: ChevronComboBox,
+    ) -> QWidget:
+        wrap = QWidget()
+        v = QVBoxLayout(wrap)
+        v.setContentsMargins(14, 8, 14, 8)
+        v.setSpacing(6)
+        lbl_map = {
+            "hud_size": "lbl_hud_size",
+            "hud_shape": "lbl_hud_shape",
+            "hud_animation": "lbl_hud_anim",
+        }
+        hdr = QLabel(_clean_lbl(lbl_map[opt_key]))
+        hdr.setObjectName("RowSub")
+        v.addWidget(hdr)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(5)
+        for val, short_lbl in items:
+            btn = QPushButton(short_lbl)
+            btn.setObjectName("PresetBtn")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            btn.clicked.connect(
+                lambda checked=False, c=combo, v_val=val: self._select_combo_data(c, v_val)
+            )
+            self._hud_seg_btns[opt_key][val] = btn
+            row.addWidget(btn)
+        v.addLayout(row)
+        return wrap
 
     def _build_appearance_page(self, config: AppConfig) -> QWidget:
         page, lay = _wrap_scroll_page()
 
+        # === Visual Bottom HUD Constructor (Live Preview Stage + Presets + 2-Column Studio) ===
+        lay.addWidget(self._make_section_lbl(t("sec_hud").capitalize().replace(" hud", " HUD")))
+
+        init_hud_opts = {
+            "hud_show_mic": bool(getattr(config, "hud_show_mic", True)),
+            "hud_show_text": bool(getattr(config, "hud_show_text", True)),
+            "hud_show_hotkey": bool(getattr(config, "hud_show_hotkey", True)),
+            "hud_show_timer": bool(getattr(config, "hud_show_timer", False)),
+            "hud_show_lang": bool(getattr(config, "hud_show_lang", False)),
+            "hud_glow": bool(getattr(config, "hud_glow", True)),
+            "hud_size": getattr(config, "hud_size", "medium") or "medium",
+            "hud_shape": getattr(config, "hud_shape", "pill") or "pill",
+            "hud_opacity": max(40, min(100, int(getattr(config, "hud_opacity", 95) or 95))),
+            "hud_animation": getattr(config, "hud_animation", "dot_scope") or "dot_scope",
+            "hud_position": getattr(config, "hud_position", "bottom") or "bottom",
+        }
+        init_lang = resolve_ui_language(config.ui_language or "auto").upper()
+        self._hud_preview_stage = HudPreviewStage(
+            hotkey_label=format_hotkey(self._hotkey_value),
+            theme=self._theme,
+            hud_options=init_hud_opts,
+            active_lang=init_lang,
+        )
+        lay.addWidget(self._hud_preview_stage)
+
+        # Quick HUD preset chips strip right under the live preview stage
+        self._hud_presets_wrap = QWidget()
+        hp_v = QVBoxLayout(self._hud_presets_wrap)
+        hp_v.setContentsMargins(2, 2, 2, 2)
+        hp_v.setSpacing(6)
+        hp_chips_row = QHBoxLayout()
+        hp_chips_row.setContentsMargins(0, 0, 0, 0)
+        hp_chips_row.setSpacing(6)
+        self._hud_presets_icon_lbl = QLabel()
+        self._hud_presets_icon_lbl.setFixedSize(16, 16)
+        self._hud_presets_icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hp_chips_row.addWidget(self._hud_presets_icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._hud_preset_search_text = " ".join(
+            [
+                t("lbl_hud_presets"),
+                t("hud_preview_header"),
+                t("lbl_hud_size"),
+                t("lbl_hud_shape"),
+                t("lbl_hud_anim"),
+                t("lbl_floating"),
+                t("lbl_hud_pos"),
+                t("color_recording"),
+                "preset standard no mic wave only thin bar pro hud",
+                "floating visibility position top bottom cursor screen",
+                "shape size animation dot scope wave bars capsule card mini compact wide",
+            ]
+        ).lower()
+        for pkey in HUD_PRESET_ORDER:
+            plabel = t(f"hud_preset_{pkey}")
+            self._hud_preset_search_text += f" {plabel.lower()}"
+            chip = QPushButton(plabel)
+            chip.setObjectName("PresetBtn")
+            chip.setCheckable(True)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            chip.clicked.connect(lambda checked=False, k=pkey: self.apply_hud_preset(k))
+            self._hud_preset_btns[pkey] = chip
+            hp_chips_row.addWidget(chip)
+        hp_v.addLayout(hp_chips_row)
+        lay.addWidget(self._hud_presets_wrap)
+
+        # Hidden-but-synced combos preserve full programmatic API & test compatibility
+        self._hud_shape_combo = self._new_combo(190)
+        for val, label in _hud_shapes_list():
+            self._hud_shape_combo.addItem(label, val)
+        self._select_combo_data(self._hud_shape_combo, init_hud_opts["hud_shape"])
+        self._hud_shape_combo.currentIndexChanged.connect(self._on_hud_option_changed)
+        self._hud_shape_combo.hide()
+
+        self._hud_size_combo = self._new_combo(190)
+        for val, label in _hud_sizes_list():
+            self._hud_size_combo.addItem(label, val)
+        self._select_combo_data(self._hud_size_combo, init_hud_opts["hud_size"])
+        self._hud_size_combo.currentIndexChanged.connect(self._on_hud_option_changed)
+        self._hud_size_combo.hide()
+
+        self._hud_anim_combo = self._new_combo(190)
+        for val, label in _hud_animations_list():
+            self._hud_anim_combo.addItem(label, val)
+        self._select_combo_data(self._hud_anim_combo, init_hud_opts["hud_animation"])
+        self._hud_anim_combo.currentIndexChanged.connect(self._on_hud_option_changed)
+        self._hud_anim_combo.hide()
+
+        # 2-Column Visual Constructor Grid: Left = Panel Elements, Right = Shape/Size/Style
+        hud_cols_wrap = QWidget()
+        hud_cols = QHBoxLayout(hud_cols_wrap)
+        hud_cols.setContentsMargins(0, 0, 0, 0)
+        hud_cols.setSpacing(10)
+
+        # Left column card: Panel Elements (6 toggles)
+        hud_elem_card = self._new_card()
+        elem_hdr = QLabel(t("hud_col_elements"))
+        elem_hdr.setObjectName("SectionLabel")
+        elem_hdr.setContentsMargins(14, 10, 14, 4)
+        hud_elem_card.add_row(elem_hdr)
+
+        self._hud_show_mic_cb = self._new_toggle(bool(init_hud_opts["hud_show_mic"]))
+        self._hud_show_mic_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_show_mic"),
+                self._hud_show_mic_cb,
+                subtitle=t("sub_hud_show_mic"),
+                icon_name="mic",
+                search_tags="hud show hide microphone icon badge no mic",
+            )
+        )
+
+        self._hud_show_text_cb = self._new_toggle(bool(init_hud_opts["hud_show_text"]))
+        self._hud_show_text_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_show_text"),
+                self._hud_show_text_cb,
+                subtitle=t("sub_hud_show_text"),
+                icon_name="text",
+                search_tags="hud show hide status text label wave only",
+            )
+        )
+
+        self._hud_show_hotkey_cb = self._new_toggle(bool(init_hud_opts["hud_show_hotkey"]))
+        self._hud_show_hotkey_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_show_hotkey"),
+                self._hud_show_hotkey_cb,
+                subtitle=t("sub_hud_show_hotkey"),
+                icon_name="keyboard",
+                search_tags="hud show hide hotkey shortcut hint",
+            )
+        )
+
+        self._hud_show_timer_cb = self._new_toggle(bool(init_hud_opts["hud_show_timer"]))
+        self._hud_show_timer_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_show_timer"),
+                self._hud_show_timer_cb,
+                subtitle=t("sub_hud_show_timer"),
+                icon_name="clock",
+                search_tags="hud show recording timer elapsed seconds clock pro hud",
+            )
+        )
+
+        self._hud_show_lang_cb = self._new_toggle(bool(init_hud_opts["hud_show_lang"]))
+        self._hud_show_lang_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_show_lang"),
+                self._hud_show_lang_cb,
+                subtitle=t("sub_hud_show_lang"),
+                icon_name="globe",
+                search_tags="hud show language badge chip ru en pro hud",
+            )
+        )
+
+        self._hud_glow_cb = self._new_toggle(bool(init_hud_opts["hud_glow"]))
+        self._hud_glow_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_glow"),
+                self._hud_glow_cb,
+                subtitle=t("sub_hud_glow"),
+                icon_name="sparkles",
+                search_tags="hud border glow halo ambient",
+            )
+        )
+        hud_cols.addWidget(hud_elem_card, 1, Qt.AlignmentFlag.AlignTop)
+
+        # Right column card: Shape, Size, Animation, Opacity, Recording Color & Position
+        hud_style_card = self._new_card()
+        style_hdr = QLabel(t("hud_col_style"))
+        style_hdr.setObjectName("SectionLabel")
+        style_hdr.setContentsMargins(14, 10, 14, 4)
+        hud_style_card.add_row(style_hdr)
+
+        hud_style_card.add_row(
+            self._make_hud_seg_group(
+                "hud_size",
+                [
+                    ("compact", t("hud_short_compact")),
+                    ("medium", t("hud_short_medium")),
+                    ("wide", t("hud_short_wide")),
+                ],
+                self._hud_size_combo,
+            )
+        )
+        hud_style_card.add_row(
+            self._make_hud_seg_group(
+                "hud_shape",
+                [
+                    ("pill", t("hud_short_pill")),
+                    ("rounded", t("hud_short_rounded")),
+                    ("bar", t("hud_short_bar")),
+                ],
+                self._hud_shape_combo,
+            )
+        )
+        hud_style_card.add_row(
+            self._make_hud_seg_group(
+                "hud_animation",
+                [
+                    ("dot_scope", t("hud_short_dot_scope")),
+                    ("wave", t("hud_short_wave")),
+                    ("bars", t("hud_short_bars")),
+                    ("none", t("hud_short_none")),
+                ],
+                self._hud_anim_combo,
+            )
+        )
+
+        # Opacity slider
+        try:
+            init_opacity = max(40, min(100, int(getattr(config, "hud_opacity", 95))))
+        except (TypeError, ValueError):
+            init_opacity = 95
+        self._hud_opacity_ctrl = SliderValueControl(
+            40,
+            100,
+            init_opacity,
+            step=5,
+            suffix="%",
+            slider_width=155,
+        )
+        self._hud_opacity_ctrl.valueChanged.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_style_card,
+                _clean_lbl("lbl_hud_opacity"),
+                self._hud_opacity_ctrl,
+                icon_name="opacity",
+                search_tags="hud opacity transparency alpha glass",
+            )
+        )
+
+        # Quick recording color dots right inside the HUD constructor
+        hud_col_wrap = QWidget()
+        hc_v = QVBoxLayout(hud_col_wrap)
+        hc_v.setContentsMargins(14, 8, 14, 8)
+        hc_v.setSpacing(6)
+        hc_lbl = QLabel(t("color_recording"))
+        hc_lbl.setObjectName("RowSub")
+        hc_v.addWidget(hc_lbl)
+        hc_dots = QHBoxLayout()
+        hc_dots.setContentsMargins(0, 0, 0, 0)
+        hc_dots.setSpacing(6)
+        for _key, hex_val, lbl_key in RECORDING_COLOR_PRESETS:
+            hdot = ColorDotButton(hex_val, tooltip=f"{t(lbl_key)} ({hex_val})")
+            hdot.clicked.connect(lambda checked=False, h=hex_val: self.set_recording_color(h))
+            self._hud_rec_dots[hex_val.upper()] = hdot
+            hc_dots.addWidget(hdot)
+        hc_dots.addStretch(1)
+        hc_v.addLayout(hc_dots)
+        hud_style_card.add_row(hud_col_wrap)
+
+        # Visibility mode & screen position combos (label-above-combo for clean full width inside half-card)
+        self._floating_mode_combo = self._new_combo(255)
+        self._floating_mode_combo.setMinimumWidth(140)
+        self._floating_mode_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        for val, label in _floating_modes_list():
+            self._floating_mode_combo.addItem(label, val)
+        cur_fmode = config.floating_mode or ("always" if config.show_floating_button else "hidden")
+        self._select_combo_data(self._floating_mode_combo, cur_fmode)
+        fmode_wrap = QWidget()
+        fm_v = QVBoxLayout(fmode_wrap)
+        fm_v.setContentsMargins(14, 8, 14, 8)
+        fm_v.setSpacing(5)
+        fm_lbl = QLabel(_clean_lbl("lbl_floating"))
+        fm_lbl.setObjectName("RowSub")
+        fm_v.addWidget(fm_lbl)
+        fm_v.addWidget(self._floating_mode_combo)
+        hud_style_card.add_row(fmode_wrap)
+
+        self._hud_pos_combo = self._new_combo(255)
+        self._hud_pos_combo.setMinimumWidth(140)
+        self._hud_pos_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        for val, label in _hud_positions_list():
+            self._hud_pos_combo.addItem(label, val)
+        self._select_combo_data(self._hud_pos_combo, init_hud_opts["hud_position"])
+        self._hud_pos_combo.currentIndexChanged.connect(self._on_hud_option_changed)
+        hpos_wrap = QWidget()
+        hp2_v = QVBoxLayout(hpos_wrap)
+        hp2_v.setContentsMargins(14, 8, 14, 10)
+        hp2_v.setSpacing(5)
+        hp2_lbl = QLabel(_clean_lbl("lbl_hud_pos"))
+        hp2_lbl.setObjectName("RowSub")
+        hp2_v.addWidget(hp2_lbl)
+        hp2_v.addWidget(self._hud_pos_combo)
+        hud_style_card.add_row(hpos_wrap)
+
+        hud_cols.addWidget(hud_style_card, 1, Qt.AlignmentFlag.AlignTop)
+        lay.addWidget(hud_cols_wrap)
+        self._hud_constructor_cols = hud_cols_wrap
+        self._sync_hud_preset_chips()
+        self._sync_hud_seg_buttons()
+
+        # === Color Theme Card ===
         lay.addWidget(self._make_section_lbl(t("sec_appearance").capitalize()))
         theme_card = self._new_card()
 
@@ -1587,51 +2044,6 @@ class SettingsDialog(FramelessDialog):
             search_tags="recording color red black white green blue purple amber pink custom",
         )
         lay.addWidget(rec_card)
-
-        # Floating HUD card
-        lay.addWidget(self._make_section_lbl(t("sec_hud").capitalize()))
-        hud_card = self._new_card()
-
-        self._floating_mode_combo = self._new_combo(330)
-        for val, label in _floating_modes_list():
-            self._floating_mode_combo.addItem(label, val)
-        cur_fmode = config.floating_mode or ("always" if config.show_floating_button else "hidden")
-        self._select_combo_data(self._floating_mode_combo, cur_fmode)
-        self._add_row(
-            1,
-            hud_card,
-            _clean_lbl("lbl_floating"),
-            self._floating_mode_combo,
-            icon_name="monitor",
-            search_tags="floating button pill overlay hud",
-        )
-
-        self._hud_anim_combo = self._new_combo(330)
-        for val, label in _hud_animations_list():
-            self._hud_anim_combo.addItem(label, val)
-        self._select_combo_data(self._hud_anim_combo, getattr(config, "hud_animation", "dot_scope") or "dot_scope")
-        self._add_row(
-            1,
-            hud_card,
-            _clean_lbl("lbl_hud_anim"),
-            self._hud_anim_combo,
-            icon_name="wave",
-            search_tags="animation dot scope wave bars visualizer",
-        )
-
-        self._hud_pos_combo = self._new_combo(330)
-        for val, label in _hud_positions_list():
-            self._hud_pos_combo.addItem(label, val)
-        self._select_combo_data(self._hud_pos_combo, getattr(config, "hud_position", "bottom") or "bottom")
-        self._add_row(
-            1,
-            hud_card,
-            _clean_lbl("lbl_hud_pos"),
-            self._hud_pos_combo,
-            icon_name="monitor",
-            search_tags="position top bottom cursor screen",
-        )
-        lay.addWidget(hud_card)
 
         # Interface card (UI Language + Font Scale)
         ui_card = self._new_card()
@@ -2206,6 +2618,17 @@ class SettingsDialog(FramelessDialog):
                     tab_has_match = True
             if q and tab_has_match and first_matching_tab is None:
                 first_matching_tab = tab_idx
+        if hasattr(self, "_hud_presets_wrap"):
+            any_hud_row = any(not r.isHidden() for r in self._hud_rows)
+            preset_hit = (not q) or (q in getattr(self, "_hud_preset_search_text", ""))
+            show_hud_studio = any_hud_row or preset_hit
+            self._hud_presets_wrap.setVisible(show_hud_studio)
+            if hasattr(self, "_hud_preview_stage"):
+                self._hud_preview_stage.setVisible(show_hud_studio)
+            if hasattr(self, "_hud_constructor_cols"):
+                self._hud_constructor_cols.setVisible(show_hud_studio)
+            if q and preset_hit and first_matching_tab is None:
+                first_matching_tab = 1
         for card in self._all_cards:
             card.sync_dividers()
         if q and first_matching_tab is not None and self._nav.currentRow() != first_matching_tab:
@@ -2213,6 +2636,8 @@ class SettingsDialog(FramelessDialog):
 
     def _update_status_banner(self) -> None:
         hk = format_hotkey(self._hotkey_value)
+        if hasattr(self, "_hud_preview_stage"):
+            self._hud_preview_stage.set_hotkey_label(hk)
         mode = self._mode_combo.currentData() or "hybrid"
         if mode == "toggle":
             self._status_sub_lbl.setText(t("status_card_sub_toggle", hk=hk))
@@ -2352,6 +2777,10 @@ class SettingsDialog(FramelessDialog):
             self._model_del_btn.setIcon(make_line_icon("trash", th.text_muted, 14))
             self._refresh_all_model_items(requery=False)
             self._refresh_model_download_status(requery_selected=False)
+        if hasattr(self, "_hud_presets_icon_lbl"):
+            self._hud_presets_icon_lbl.setPixmap(make_line_pixmap("sparkles", th.text_subtle, size=16))
+        if hasattr(self, "_hud_preview_stage"):
+            self._hud_preview_stage.apply_theme(th)
         self._refresh_nav_icons()
 
         for sw in self._all_toggles:
@@ -2421,6 +2850,8 @@ class SettingsDialog(FramelessDialog):
             dot.set_selected(is_sel, self._theme)
             if is_sel:
                 matched_dot = True
+        for hex_val, dot in getattr(self, "_hud_rec_dots", {}).items():
+            dot.set_selected((not follow) and (hex_val == cur_rec), self._theme)
         if hasattr(self, "_rec_custom_btn"):
             if not follow and not matched_dot:
                 fg = contrast_text(cur_rec)
@@ -2568,6 +2999,88 @@ class SettingsDialog(FramelessDialog):
                 self._rec_follow_theme_cb.blockSignals(was_blocked)
         self._theme_colors["recording"] = THEME_PRESETS[DEFAULT_THEME_PRESET]["recording"].upper()
         self.apply_theme_preset(DEFAULT_THEME_PRESET)
+
+    # --- Live Floating HUD Customization & Quick Presets ---
+
+    def current_hud_options(self) -> dict[str, object]:
+        return {
+            "hud_show_mic": bool(self._hud_show_mic_cb.isChecked()),
+            "hud_show_text": bool(self._hud_show_text_cb.isChecked()),
+            "hud_show_hotkey": bool(self._hud_show_hotkey_cb.isChecked()),
+            "hud_show_timer": bool(self._hud_show_timer_cb.isChecked()),
+            "hud_show_lang": bool(self._hud_show_lang_cb.isChecked()),
+            "hud_glow": bool(self._hud_glow_cb.isChecked()),
+            "hud_size": self._hud_size_combo.currentData() or "medium",
+            "hud_shape": self._hud_shape_combo.currentData() or "pill",
+            "hud_opacity": max(40, min(100, int(self._hud_opacity_ctrl.value()))),
+            "hud_animation": self._hud_anim_combo.currentData() or "dot_scope",
+            "hud_position": self._hud_pos_combo.currentData() or "bottom",
+        }
+
+    def _matching_hud_preset(self) -> Optional[str]:
+        opts = self.current_hud_options()
+        for key in HUD_PRESET_ORDER:
+            preset = HUD_PRESETS[key]
+            if all(opts.get(k) == v for k, v in preset.items()):
+                return key
+        return None
+
+    def _sync_hud_preset_chips(self) -> None:
+        if not self._hud_preset_btns:
+            return
+        matched = self._matching_hud_preset()
+        for key, btn in self._hud_preset_btns.items():
+            was_blocked = btn.blockSignals(True)
+            try:
+                btn.setChecked(key == matched)
+            finally:
+                btn.blockSignals(was_blocked)
+
+    def _sync_hud_seg_buttons(self) -> None:
+        opts = self.current_hud_options()
+        for opt_key, mapping in self._hud_seg_btns.items():
+            cur_val = opts.get(opt_key)
+            for val, btn in mapping.items():
+                was_blocked = btn.blockSignals(True)
+                try:
+                    btn.setChecked(val == cur_val)
+                finally:
+                    btn.blockSignals(was_blocked)
+
+    def _sync_hud_preview_stage(self) -> None:
+        if hasattr(self, "_hud_preview_stage"):
+            self._hud_preview_stage.apply_hud_options(self.current_hud_options())
+
+    def apply_hud_preset(self, preset_key: str) -> None:
+        preset = HUD_PRESETS.get(preset_key)
+        if not preset:
+            return
+        self._suppress_hud_preview = True
+        try:
+            self._hud_show_mic_cb.setChecked(bool(preset["hud_show_mic"]))
+            self._hud_show_text_cb.setChecked(bool(preset["hud_show_text"]))
+            self._hud_show_hotkey_cb.setChecked(bool(preset["hud_show_hotkey"]))
+            self._hud_show_timer_cb.setChecked(bool(preset["hud_show_timer"]))
+            self._hud_show_lang_cb.setChecked(bool(preset["hud_show_lang"]))
+            self._hud_glow_cb.setChecked(bool(preset["hud_glow"]))
+            self._select_combo_data(self._hud_size_combo, str(preset["hud_size"]))
+            self._select_combo_data(self._hud_shape_combo, str(preset["hud_shape"]))
+            self._select_combo_data(self._hud_anim_combo, str(preset["hud_animation"]))
+            self._hud_opacity_ctrl.setValue(int(preset["hud_opacity"]))
+        finally:
+            self._suppress_hud_preview = False
+        self._sync_hud_preset_chips()
+        self._sync_hud_seg_buttons()
+        self._sync_hud_preview_stage()
+        self.hud_preview_changed.emit(self.current_hud_options())
+
+    def _on_hud_option_changed(self, *_args) -> None:
+        if self._suppress_hud_preview:
+            return
+        self._sync_hud_preset_chips()
+        self._sync_hud_seg_buttons()
+        self._sync_hud_preview_stage()
+        self.hud_preview_changed.emit(self.current_hud_options())
 
     def wheelEvent(self, event) -> None:
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
@@ -2725,8 +3238,13 @@ class SettingsDialog(FramelessDialog):
         ui_lang = self._ui_lang_combo.currentData() or "auto"
         speech_lang = self._lang_combo.currentData() or ""
         prio_lang = self._prio_lang_combo.currentData() or "auto"
-        target = selected_model if selected_model is not None else (self._model_combo.currentData() or self._config.model_size)
-        include_model = target if preserve_selected else None
+        raw_target = (
+            selected_model
+            if selected_model is not None
+            else (self._model_combo.currentData() or self._config.model_size)
+        )
+        target = str(raw_target or "").strip()
+        include_model = target if (preserve_selected and target) else None
         icons = self._model_status_icons()
 
         was_blocked = self._model_combo.blockSignals(True)
@@ -2743,7 +3261,18 @@ class SettingsDialog(FramelessDialog):
                 self._model_combo.addItem(label, val)
                 self._model_combo.setItemData(idx, label, _MODEL_ROLE_BASE_LABEL)
                 self._apply_model_item_visual(idx, icons=icons)
-            if not self._select_combo_data(self._model_combo, target):
+            if target and not self._select_combo_data(self._model_combo, target):
+                if preserve_selected:
+                    # Never silently drop a user's previously saved or custom model_size on open/save
+                    self._model_status_cache[target] = get_model_download_status(target)
+                    idx = self._model_combo.count()
+                    self._model_combo.addItem(target, target)
+                    self._model_combo.setItemData(idx, target, _MODEL_ROLE_BASE_LABEL)
+                    self._apply_model_item_visual(idx, icons=icons)
+                    self._model_combo.setCurrentIndex(idx)
+                else:
+                    self._select_combo_data(self._model_combo, "large-v3-turbo-int8")
+            elif not target:
                 self._select_combo_data(self._model_combo, "large-v3-turbo-int8")
         finally:
             self._model_combo.blockSignals(was_blocked)
@@ -2964,11 +3493,11 @@ class SettingsDialog(FramelessDialog):
     def _on_speech_language_changed(self) -> None:
         self._sync_priority_lang_enabled()
         if hasattr(self, "_model_combo"):
-            self._populate_models(preserve_selected=False)
+            self._populate_models(preserve_selected=True)
 
     def _on_priority_language_changed(self) -> None:
         if hasattr(self, "_model_combo"):
-            self._populate_models(preserve_selected=False)
+            self._populate_models(preserve_selected=True)
 
     # --- Sound Cues Controls ---
 
@@ -3237,12 +3766,21 @@ class SettingsDialog(FramelessDialog):
 
         dev_idx, dev_name = self._mic_combo.currentData() or (None, "")
         self._config.hotkey = self._hotkey_value
-        self._config.trigger_mode = self._mode_combo.currentData()
+        self._config.trigger_mode = self._mode_combo.currentData() or self._config.trigger_mode or "hybrid"
         self._config.paste_last_hotkey = self._paste_last_value
-        self._config.floating_mode = self._floating_mode_combo.currentData()
+        self._config.floating_mode = self._floating_mode_combo.currentData() or self._config.floating_mode or "always"
         self._config.show_floating_button = self._config.floating_mode != "hidden"
         self._config.hud_animation = self._hud_anim_combo.currentData() or "dot_scope"
         self._config.hud_position = self._hud_pos_combo.currentData() or "bottom"
+        self._config.hud_show_mic = self._hud_show_mic_cb.isChecked()
+        self._config.hud_show_text = self._hud_show_text_cb.isChecked()
+        self._config.hud_show_hotkey = self._hud_show_hotkey_cb.isChecked()
+        self._config.hud_show_timer = self._hud_show_timer_cb.isChecked()
+        self._config.hud_show_lang = self._hud_show_lang_cb.isChecked()
+        self._config.hud_glow = self._hud_glow_cb.isChecked()
+        self._config.hud_size = self._hud_size_combo.currentData() or "medium"
+        self._config.hud_shape = self._hud_shape_combo.currentData() or "pill"
+        self._config.hud_opacity = max(40, min(100, int(self._hud_opacity_ctrl.value())))
         self._config.ui_language = self._ui_lang_combo.currentData() or "auto"
         self._config.ui_font_scale = self._font_scale
         self._config.theme_preset = self._theme_preset
@@ -3263,9 +3801,13 @@ class SettingsDialog(FramelessDialog):
         self._config.sound_volume = int(self._sound_vol_ctrl.value())
         self._config.custom_start_sound = self._custom_start_edit.text().strip()
         self._config.custom_stop_sound = self._custom_stop_edit.text().strip()
-        self._config.model_size = self._model_combo.currentData()
-        self._config.device = self._device_combo.currentData()
-        self._config.language = self._lang_combo.currentData()
+        chosen_model = str(self._model_combo.currentData() or "").strip()
+        if chosen_model:
+            self._config.model_size = chosen_model
+        elif not str(self._config.model_size or "").strip():
+            self._config.model_size = "large-v3-turbo-int8"
+        self._config.device = self._device_combo.currentData() or self._config.device or "auto"
+        self._config.language = self._lang_combo.currentData() or self._config.language or "keyboard"
         self._config.priority_language = self._prio_lang_combo.currentData() or "auto"
         self._config.initial_prompt = self._prompt_edit.text().strip()
         self._config.idle_unload_minutes = int(self._idle_unload_combo.currentData() or 0)
@@ -3275,7 +3817,10 @@ class SettingsDialog(FramelessDialog):
         self._config.restore_clipboard = self._restore_clip_cb.isChecked()
         self._config.clean_filler_words = self._clean_fillers_cb.isChecked()
         self._config.word_replacements = self._collect_replacements()
-        self._config.history_retention_days = int(self._hist_retention_combo.currentData())
+        hist_ret = self._hist_retention_combo.currentData()
+        self._config.history_retention_days = (
+            int(hist_ret) if hist_ret is not None else int(getattr(self._config, "history_retention_days", 7))
+        )
         self._config.autostart = self._autostart_cb.isChecked()
         self._config.auto_check_updates = self._updates_cb.isChecked()
 

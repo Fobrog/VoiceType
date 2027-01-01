@@ -14,7 +14,7 @@ from voicetype import APP_NAME, APP_VERSION, GITHUB_REPO
 from voicetype.core.audio import AudioRecorder, play_cue, resolve_device_index
 from voicetype.core.history import DictationHistoryStore
 from voicetype.core.text_processing import process_dictated_text, should_auto_enter
-from voicetype.config import APP_DIR, HISTORY_PATH, IS_FROZEN, AppConfig
+from voicetype.config import APP_DIR, CONFIG_PATH, HISTORY_PATH, IS_FROZEN, AppConfig
 from voicetype.i18n import resolve_priority_language, set_language, t
 from voicetype.system.hotkeys import GlobalHotkeyManager, format_hotkey
 from voicetype.system.text_input import (
@@ -66,6 +66,12 @@ class VoiceController(QObject):
         super().__init__()
         self._app = app
         self._config = AppConfig.load()
+        log.info(
+            "Loading saved model '%s' (device=%s) from %s",
+            self._config.model_size,
+            self._config.device,
+            CONFIG_PATH,
+        )
         set_language(self._config.ui_language)
         self._history_store = DictationHistoryStore(
             HISTORY_PATH,
@@ -95,14 +101,16 @@ class VoiceController(QObject):
         self._recorder.warm_up()
         self._transcriber = WhisperTranscriber()
 
-        # UI: Floating button + System tray (styled with saved color theme)
+        # UI: Floating button + System tray (styled with saved color theme & HUD customization)
         initial_theme = theme_from_config(self._config)
         self._floating = FloatingMicButton(
             hotkey_label=format_hotkey(self._config.hotkey),
             theme=initial_theme,
             animation_style=getattr(self._config, "hud_animation", "dot_scope"),
             position_mode=getattr(self._config, "hud_position", "bottom"),
+            hud_options=self._config.hud_options_dict(),
         )
+        self._floating.set_active_language(self._resolve_hud_language())
         self._floating.restore_position(self._config.floating_x, self._config.floating_y)
         self._floating.clicked.connect(self._on_floating_clicked)
         self._floating.hide_requested.connect(self._on_floating_hide_clicked)
@@ -228,16 +236,29 @@ class VoiceController(QObject):
             return self._config.floating_mode
         return "always" if self._config.show_floating_button else "hidden"
 
+    def _resolve_hud_language(self, layout_lang: Optional[str] = None) -> str:
+        lang = (getattr(self._config, "language", "keyboard") or "keyboard").strip().lower()
+        prio = getattr(self._config, "priority_language", "auto") or "auto"
+        if lang == "keyboard":
+            detected = layout_lang or get_keyboard_layout_language(self._target_hwnd)
+            return detected or resolve_priority_language(prio)
+        if lang == "auto":
+            return resolve_priority_language(prio)
+        if lang == "ru_en":
+            return layout_lang or "ru_en"
+        if lang == "auto_all":
+            return layout_lang or "auto_all"
+        return lang
+
     def _sync_floating_visibility(self) -> None:
         mode = self._effective_floating_mode()
+        preview_active = hasattr(self, "_preview_pill_timer") and self._preview_pill_timer.isActive()
         if mode == "always":
             should_show = True
         elif mode == "recording":
-            should_show = self._state != "idle" or (
-                hasattr(self, "_preview_pill_timer") and self._preview_pill_timer.isActive()
-            )
+            should_show = self._state != "idle" or preview_active
         else:
-            should_show = False
+            should_show = preview_active and bool(getattr(self._floating, "_recording_preview_active", False))
 
         if should_show:
             if not self._floating.isVisible() or self._state in ("recording", "transcribing", "done", "error"):
@@ -255,6 +276,8 @@ class VoiceController(QObject):
     def _set_ui_state(self, state: str, short_msg: str = "", flash_ms: int = 0) -> None:
         self._state = state
         self._floating.set_state(state, short_msg, flash_ms=flash_ms)
+        if state == "idle":
+            self._floating.set_active_language(self._resolve_hud_language(self._recording_layout_lang))
         self._sync_floating_visibility()
 
         hk = format_hotkey(self._config.hotkey)
@@ -352,6 +375,11 @@ class VoiceController(QObject):
     def _on_model_ready(self, backend: str, show_toast: bool) -> None:
         log.info("Whisper ready: %s", backend)
         self._last_activity = time.monotonic()
+        if not CONFIG_PATH.exists():
+            try:
+                self._config.save()
+            except OSError:
+                log.warning("Failed to persist config.json on model ready", exc_info=True)
         self._progress_win.finish_and_close(delay_ms=750)
         if not self._idle_timer.isActive():
             self._idle_timer.start()
@@ -442,6 +470,7 @@ class VoiceController(QObject):
             self._recording_layout_lang = get_keyboard_layout_language(self._target_hwnd)
         else:
             self._recording_layout_lang = None
+        self._floating.set_active_language(self._resolve_hud_language(self._recording_layout_lang))
 
         try:
             self._recorder.start()
@@ -881,6 +910,17 @@ class VoiceController(QObject):
                 self._preview_pill_timer.start(3500)
             self._floating.show_without_focus()
 
+    def _on_hud_preview_changed(self, opts: dict) -> None:
+        if not isinstance(opts, dict):
+            return
+        self._floating.apply_hud_options(opts)
+        self._floating.set_active_language(self._resolve_hud_language())
+        if not self._recorder.is_recording and not self._transcribing and self._state == "idle":
+            self._floating.set_recording_preview(True)
+            self._preview_pill_timer.start(3500)
+            self._floating.show_without_focus()
+            self._floating.repaint()
+
     def open_settings(self) -> None:
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
             self._settings_dialog.raise_()
@@ -899,6 +939,8 @@ class VoiceController(QObject):
         dlg.recording_preview_changed.connect(
             lambda th: self._apply_theme_to_ui(th, preview_recording=True)
         )
+        if hasattr(dlg, "hud_preview_changed"):
+            dlg.hud_preview_changed.connect(self._on_hud_preview_changed)
         dlg.hotkey_capture_changed.connect(self._hotkeys.set_paused)
         dlg.uninstall_requested.connect(self._handle_uninstall_request)
         dlg.check_updates_requested.connect(lambda: self.check_updates_async(manual=True))
@@ -916,18 +958,37 @@ class VoiceController(QObject):
         self._preview_pill_timer.stop()
         if self._floating._recording_preview_active and not self._recorder.is_recording:
             self._floating.set_recording_preview(False)
-        # Ensure live preview reverts cleanly if user clicked Cancel
+        # Ensure live theme & HUD previews revert cleanly if user clicked Cancel
         self._apply_theme_to_ui(theme_from_config(self._config), preview_pill=False)
+        self._floating.apply_hud_options(self._config.hud_options_dict())
+        self._floating.restore_position(self._config.floating_x, self._config.floating_y)
+        self._floating.set_active_language(self._resolve_hud_language())
         self._sync_floating_visibility()
 
     def _apply_new_config(self, new_cfg: AppConfig) -> None:
         old_model = self._config.model_size
         old_device = self._config.device
 
+        # Guard against empty/None model_size or device ever overwriting the user's saved selection
+        if not isinstance(new_cfg.model_size, str) or not new_cfg.model_size.strip():
+            new_cfg.model_size = old_model or AppConfig().model_size
+        else:
+            new_cfg.model_size = new_cfg.model_size.strip()
+        if not isinstance(new_cfg.device, str) or not new_cfg.device.strip():
+            new_cfg.device = old_device or "auto"
+
         new_cfg.floating_x = self._config.floating_x
         new_cfg.floating_y = self._config.floating_y
         self._config = new_cfg
         self._config.save()
+        if new_cfg.model_size != old_model or new_cfg.device != old_device:
+            log.info(
+                "Saved model '%s' (device=%s, previous='%s') to %s",
+                self._config.model_size,
+                self._config.device,
+                old_model,
+                CONFIG_PATH,
+            )
 
         set_language(new_cfg.ui_language)
         self._history_store.set_retention_days(getattr(new_cfg, "history_retention_days", 7))
@@ -944,12 +1005,13 @@ class VoiceController(QObject):
             paste_last_hotkey=getattr(new_cfg, "paste_last_hotkey", ""),
         )
         self._floating.set_hotkey_label(format_hotkey(new_cfg.hotkey))
-        self._floating.set_animation_style(getattr(new_cfg, "hud_animation", "dot_scope"))
+        self._floating.apply_hud_options(new_cfg.hud_options_dict())
         self._floating.set_position_mode(
             getattr(new_cfg, "hud_position", "bottom"),
             new_cfg.floating_x,
             new_cfg.floating_y,
         )
+        self._floating.set_active_language(self._resolve_hud_language())
         self._floating.update()
         self._sync_floating_visibility()
 
@@ -963,9 +1025,11 @@ class VoiceController(QObject):
         )
         set_autostart(new_cfg.autostart, APP_DIR)
 
+        loaded_model = getattr(self._transcriber, "_model_size", "")
         if (
             new_cfg.model_size != old_model
             or new_cfg.device != old_device
+            or (self._transcriber.is_loaded and loaded_model and loaded_model != new_cfg.model_size)
             or (
                 not self._transcriber.is_loaded
                 and not self._transcriber.is_sleeping

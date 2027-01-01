@@ -7,8 +7,8 @@
 ;  - Silent auto-update relaunch & full clean uninstaller
 
 #define MyAppName "VoiceType"
-#define MyAppVersion "2.3.0-fixed"
-#define MyAppNumericVersion "2.3.0.0"
+#define MyAppVersion "2.4.0"
+#define MyAppNumericVersion "2.4.0.0"
 #define MyAppPublisher "VoiceType"
 #define MyAppURL "https://github.com/Fobrog/VoiceType"
 #define MyAppExeName "VoiceType.exe"
@@ -239,7 +239,7 @@ Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:Add
 Name: "autostart"; Description: "{cm:AutostartTask}"; GroupDescription: "{cm:AdditionalTasks}"; Flags: unchecked
 
 [Files]
-Source: "..\dist\VoiceType\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\VoiceType\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "config.json,config.json.bak,config.tmp,history.json,history.tmp,voicetype.log*"
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -255,6 +255,7 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "--restarting"; Flags: nowait ski
 Type: files; Name: "{app}\voicetype.log"
 Type: files; Name: "{app}\voicetype.log.1"
 Type: files; Name: "{app}\config.json"
+Type: files; Name: "{app}\config.json.bak"
 Type: files; Name: "{app}\config.tmp"
 Type: files; Name: "{app}\history.json"
 Type: files; Name: "{app}\history.tmp"
@@ -404,7 +405,7 @@ var
   DeviceVal, ModelVal, AutostartVal, JsonText: String;
 begin
   CfgPath := ExpandConstant('{app}\config.json');
-  if FileExists(CfgPath) then
+  if FileExists(CfgPath) or FileExists(CfgPath + '.bak') then
     Exit;
 
   if RadioNvidia.Checked then

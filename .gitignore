@@ -15,7 +15,9 @@ models/
 cuda_libs/
 vulkan_bin/
 config.json
+config.json.bak
 config.tmp
+config.json.tmp
 history.json
 history.tmp
 voicetype.log*

@@ -32,7 +32,7 @@
 | Feature | What it gives you |
 | :--- | :--- |
 | ⚡ **Telegram TinyASR, GigaAM v4/v3, Parakeet v3 & 9 Whisper Models** | Ultra-fast ONNX engines (**Telegram TinyASR ~45–46 MB**, **Sber GigaAM v4 ~241 MB** RU+EN, **GigaAM v3 ~216 MB**, **Parakeet v3 ~630 MB**) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU**, and **CPU** — with one-click download & status right inside Settings |
-| ✨ **Animated Floating HUD (Dot Scope / Wave / Bars)** | Smooth 60 FPS spring pop-up, Hex-style glowing **Dot Scope** voice matrix, fluid **Wave** or **Bars**, plus **Bottom / Top / Near Cursor / Custom** positioning |
+| ✨ **Customizable Floating HUD (5 Presets, Shapes, Toggles & Live Preview)** | 60 FPS spring overlay with **Dot Scope / Wave / Bars / Minimal dot**, **Capsule / Rounded card / Thin edge bar** shapes, **Compact / Medium / Wide** sizes, **40–100% opacity**, quick presets (*Standard*, *No Mic*, *Wave Only*, *Thin Bar*, *Pro HUD*), and toggles for mic icon, status text, hotkey hint, recording timer, language badge, and border glow |
 | 🔊 **8 Pleasant Sound Packs + Custom `.wav` & Volume** | Mechanical *Thock*, *Soft Drop*, *Minimal Click*, *Warm Wood*, *Crystal Chime*, *Analog*, *Pop*, *Classic*, or your own `.wav` files with a **0–100% volume slider** and live preview |
 | ⌨️ **Hybrid Hotkey + Pre-Roll Buffer + Paste Last** | Hold to talk, **double-tap to lock** hands-free recording, **Esc** to cancel, **450 ms pre-roll** + **200 ms tail** so syllables are never clipped, and **`Ctrl+Alt+V`** to re-paste |
 | 📝 **Word Replacements, Filler Cleanup & Searchable History** | Clean vocal fillers, set global or per-app word replacements & per-app Auto-Enter, and search **7-day local dictation history** |
@@ -138,7 +138,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 | Возможность | Что это даёт |
 | :--- | :--- |
 | ⚡ **Telegram TinyASR, GigaAM v4/v3, Parakeet v3 и 9 моделей Whisper** | Молниеносные ONNX-модели (**Telegram TinyASR всего ~46 МБ**, **Сбер GigaAM v4 / GigaChat ~241 МБ** для RU+EN, **GigaAM v3 ~216 МБ**, **Parakeet v3 ~630 МБ**) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU** и **CPU** — со скачиванием и статусом прямо в Настройках |
-| ✨ **Анимированная плашка HUD (Dot Scope / Волна / Столбики)** | Плавное 60 FPS появление, живая сетка точек **Dot Scope**, светящаяся **Волна** или эквалайзер + позиция **Снизу / Сверху / У курсора / Своя** |
+| ✨ **Настраиваемая плашка HUD (5 пресетов, формы, переключатели и предпросмотр)** | Плавная 60 FPS плашка с анимациями **Dot Scope / Волна / Столбики / Точка**, формами **Капсула / Карточка / Тонкая полоска**, размерами **Компактный / Средний / Широкий**, **непрозрачностью 40–100%**, быстрыми пресетами (*Стандарт*, *Без микрофона*, *Только волна*, *Полоска*, *Pro HUD*) и переключателями иконки микрофона, текста, клавиши, таймера, бейджа языка и свечения |
 | 🔊 **8 приятных наборов звуков + свой `.wav` и громкость** | Механический *Thock*, *Мягкая капля*, *Клик*, *Дерево*, *Перезвон*, *Аналог*, *Поп*, *Классика* или свой `.wav` с **ползунком громкости 0–100%** и прослушиванием |
 | ⌨️ **Гибридная клавиша + предзапись 450 мс + повтор вставки** | Удержание или **двойное нажатие для фиксации** без удержания, **`Esc`** для отмены, буфер **450 мс до нажатия + 200 мс хвост** и **`Ctrl+Alt+V`** для повторной вставки |
 | 📝 **Автозамены слов, чистка слов-паразитов и история с поиском** | Очистка *«эээ / ммм / uh / um»*, глобальные и привязанные к программам замены слов, Авто-Enter по приложениям и **окно истории с поиском (7 дней)** |
