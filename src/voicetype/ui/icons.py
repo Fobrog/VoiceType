@@ -272,6 +272,14 @@ def make_line_pixmap(name: str, color_hex: str, size: int = 16, dpr: float = 2.0
         path.lineTo(10.0, 17.5)
         path.lineTo(19.0, 7.0)
         p.drawPath(path)
+    elif name == "download":
+        p.drawLine(QPointF(12.0, 4.5), QPointF(12.0, 15.0))
+        path = QPainterPath()
+        path.moveTo(7.5, 10.8)
+        path.lineTo(12.0, 15.3)
+        path.lineTo(16.5, 10.8)
+        p.drawPath(path)
+        p.drawLine(QPointF(5.0, 19.2), QPointF(19.0, 19.2))
     elif name == "update":
         p.drawArc(QRectF(4.5, 4.5, 15, 15), 25 * 16, 145 * 16)
         p.drawArc(QRectF(4.5, 4.5, 15, 15), 205 * 16, 145 * 16)

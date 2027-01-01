@@ -963,7 +963,7 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         gpu = detect_gpus()
         self.assertIn(gpu.recommended_device, ("cuda", "vulkan", "cpu"))
         models = _models_list(include_all=True)
-        self.assertGreaterEqual(len(models), 11)
+        self.assertGreaterEqual(len(models), 15)
         for key, _label in models:
             if is_onnx_asr_model(key):
                 self.assertIn(key, ONNX_ASR_MODELS)
@@ -973,6 +973,133 @@ class TestUpdaterAndUninstall(unittest.TestCase):
                 self.assertIn(key, GGML_MODEL_MAP, f"Missing Vulkan GGML mapping for '{key}'")
         wav = _audio_to_wav_bytes(np.zeros((1600,), dtype=np.float32))
         self.assertTrue(wav.startswith(b"RIFF"))
+
+    def test_onnx_tinyasr_and_gigaam_v4_download_language_and_self_heal(self) -> None:
+        from voicetype.core.onnx_asr_engine import (
+            ONNX_ASR_MODELS,
+            OnnxAsrEngine,
+            delete_onnx_model,
+            ensure_onnx_model_downloaded,
+            get_onnx_model_disk_status,
+            is_onnx_model_downloaded,
+            resolve_onnx_language,
+        )
+
+        # 1. All required Telegram TinyASR & GigaAM v4/v3 specs present
+        for key in (
+            "tinyasr-en-ru-uk",
+            "tinyasr-en-es-it-pt",
+            "tinyasr-fr-de",
+            "gigaam-v4-e2e-rnnt",
+            "gigaam-v3-e2e-rnnt",
+            "parakeet-tdt-0.6b-v3",
+        ):
+            self.assertIn(key, ONNX_ASR_MODELS)
+
+        # 2. Language resolution for Telegram TinyASR (requires explicit language code)
+        tiny_ru = ONNX_ASR_MODELS["tinyasr-en-ru-uk"]
+        self.assertEqual(resolve_onnx_language(tiny_ru, language="ru"), "ru")
+        self.assertEqual(resolve_onnx_language(tiny_ru, language="en"), "en")
+        self.assertEqual(resolve_onnx_language(tiny_ru, language="uk"), "uk")
+        self.assertEqual(resolve_onnx_language(tiny_ru, language="auto", priority_language="en"), "en")
+        self.assertEqual(resolve_onnx_language(tiny_ru, language="auto", priority_language="de"), "ru")
+        self.assertEqual(resolve_onnx_language(tiny_ru, language="ru_en", priority_language="en"), "en")
+        self.assertIsNone(resolve_onnx_language(ONNX_ASR_MODELS["gigaam-v4-e2e-rnnt"], language="ru"))
+
+        # 3. Resilient multi-tier fallback (parallel HTTPS fails -> HF Hub fallback succeeds) + disk status & delete
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            progress_events: list[tuple[str, int, str]] = []
+            hf_calls: list[tuple[str, str | None]] = []
+
+            def fake_hf_dl(spec, fn, dest, *, endpoint=None):
+                hf_calls.append((fn, endpoint))
+                dest.write_bytes(b"ONNX_TEST_PAYLOAD_" * 64)
+                return dest
+
+            with patch("voicetype.core.onnx_asr_engine._probe_http", side_effect=OSError("no net")):
+                with patch("voicetype.core.onnx_asr_engine.download_file_parallel", side_effect=ConnectionError("blocked")):
+                    with patch("voicetype.core.onnx_asr_engine._download_via_hf_hub", side_effect=fake_hf_dl):
+                        out_dir = ensure_onnx_model_downloaded(
+                            "tinyasr-en-ru-uk",
+                            on_progress=lambda s, p, d: progress_events.append((s, p, d)),
+                            dest_root=td_path,
+                        )
+            self.assertEqual(out_dir, td_path / "tinyasr-en-ru-uk")
+            self.assertEqual(len(hf_calls), len(tiny_ru.files))
+            self.assertTrue(is_onnx_model_downloaded("tinyasr-en-ru-uk", dest_root=td_path))
+            ok, nbytes = get_onnx_model_disk_status("tinyasr-en-ru-uk", dest_root=td_path)
+            self.assertTrue(ok)
+            self.assertGreater(nbytes, 0)
+            self.assertEqual(progress_events[-1][1], 100)
+
+            # 4. Self-healing reload on corrupted cached model + TinyASR language forwarding in transcribe()
+            load_attempts: list[bool] = []
+            rec_calls: list[dict] = []
+
+            class FakeAdapter:
+                def recognize(self_inner, wav, **kw):
+                    rec_calls.append(kw)
+                    return "Привет из Telegram!"
+
+            def fake_create_adapter(spec, local_dir):
+                load_attempts.append(True)
+                if len(load_attempts) == 1:
+                    raise RuntimeError("corrupted protobuf")
+                return FakeAdapter()
+
+            eng = OnnxAsrEngine()
+            with patch("voicetype.core.onnx_asr_engine.ONNX_MODELS_DIR", td_path):
+                with patch("voicetype.core.onnx_asr_engine._probe_http", side_effect=OSError("no net")):
+                    with patch("voicetype.core.onnx_asr_engine.download_file_parallel", side_effect=ConnectionError("blocked")):
+                        with patch("voicetype.core.onnx_asr_engine._download_via_hf_hub", side_effect=fake_hf_dl):
+                            with patch.object(OnnxAsrEngine, "_create_adapter", side_effect=fake_create_adapter):
+                                quant = eng.load("tinyasr-en-ru-uk")
+            self.assertEqual(quant, "INT4")
+            self.assertEqual(len(load_attempts), 2)
+
+            txt, lang = eng.transcribe(np.zeros((16000,), dtype=np.float32), language="ru")
+            self.assertEqual(txt, "Привет из Telegram!")
+            self.assertEqual(lang, "ru")
+            self.assertEqual(rec_calls[-1].get("language"), "ru")
+
+            self.assertTrue(delete_onnx_model("tinyasr-en-ru-uk", dest_root=td_path))
+            self.assertFalse(is_onnx_model_downloaded("tinyasr-en-ru-uk", dest_root=td_path))
+
+    def test_parallel_downloader_falls_back_when_server_ignores_range(self) -> None:
+        import io
+
+        payload = b"ABCD1234" * (600 * 1024)  # ~4.8 MB (> 4 MB parallel threshold)
+
+        class FakeResp:
+            def __init__(self, data: bytes, status: int, total: int):
+                self._bio = io.BytesIO(data)
+                self.status = status
+                self.headers = {"Content-Length": str(total), "Accept-Ranges": "bytes"}
+
+            def geturl(self) -> str:
+                return "https://cdn.example.test/model.onnx"
+
+            def read(self, n: int = -1) -> bytes:
+                return self._bio.read(n)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=15):
+            if req.get_method() == "HEAD":
+                return FakeResp(b"", 200, len(payload))
+            # Always return 200 OK even when Range header is sent (misbehaving mirror/proxy)
+            return FakeResp(payload, 200, len(payload))
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "model.onnx"
+            with patch("voicetype.core.downloader.urllib.request.urlopen", side_effect=fake_urlopen):
+                download_file_parallel("https://example.test/model.onnx", dest, max_workers=4)
+            self.assertEqual(dest.read_bytes(), payload)
 
     def test_v2_sounds_preroll_hybrid_hotkey_text_rules_history_and_hud(self) -> None:
         import time as _time
@@ -1132,11 +1259,27 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         from voicetype.ui.icons import make_app_icon, make_line_icon
         self.assertFalse(make_app_icon().isNull())
         self.assertFalse(make_line_icon("sliders", "#FFFFFF").isNull())
-        # GigaAM v3 appears for Russian UI, hidden for English UI
+        # GigaAM v4/v3 & Telegram TinyASR (RU+EN+UK) appear for Russian UI; English UI gets TinyASR (EN+ES+IT+PT)
         combo_vals = lambda cb: [cb.itemData(i) for i in range(cb.count())]
+        self.assertIn("tinyasr-en-ru-uk", combo_vals(sdlg._model_combo))
+        self.assertIn("gigaam-v4-e2e-rnnt", combo_vals(sdlg._model_combo))
         self.assertIn("gigaam-v3-e2e-rnnt", combo_vals(sdlg._model_combo))
+        self.assertNotIn("tinyasr-en-es-it-pt", combo_vals(sdlg._model_combo))
+
+        # Inline model download status & progress controls exist and update cleanly
+        self.assertTrue(bool(sdlg._model_status_lbl.text()))
+        sdlg._downloading_model = "tinyasr-en-ru-uk"
+        sdlg._select_combo_data(sdlg._model_combo, "tinyasr-en-ru-uk")
+        sdlg._on_model_dl_progress("tinyasr-en-ru-uk", "Downloading...", 55, "25.0 MB / 46.0 MB")
+        self.assertEqual(sdlg._model_dl_bar.value(), 55)
+        self.assertIn("55%", sdlg._model_status_lbl.text())
+        sdlg._on_model_dl_done("tinyasr-en-ru-uk")
+        self.assertIsNone(sdlg._downloading_model)
+
         sdlg._select_combo_data(sdlg._ui_lang_combo, "en")
         self.assertNotIn("gigaam-v3-e2e-rnnt", combo_vals(sdlg._model_combo))
+        self.assertNotIn("gigaam-v4-e2e-rnnt", combo_vals(sdlg._model_combo))
+        self.assertIn("tinyasr-en-es-it-pt", combo_vals(sdlg._model_combo))
         self.assertIn("parakeet-tdt-0.6b-v3", combo_vals(sdlg._model_combo))
         sdlg.close()
         sdlg.deleteLater()

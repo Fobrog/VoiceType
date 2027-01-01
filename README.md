@@ -31,7 +31,7 @@
 
 | Feature | What it gives you |
 | :--- | :--- |
-| ⚡ **GigaAM v3, Parakeet TDT v3 & 9 Whisper Models** | Ultra-fast ONNX engines (**GigaAM v3 ~216 MB** for Russian, **Parakeet v3 ~630 MB** for 25 EU languages) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU**, and **CPU** |
+| ⚡ **Telegram TinyASR, GigaAM v4/v3, Parakeet v3 & 9 Whisper Models** | Ultra-fast ONNX engines (**Telegram TinyASR ~45–46 MB**, **Sber GigaAM v4 ~241 MB** RU+EN, **GigaAM v3 ~216 MB**, **Parakeet v3 ~630 MB**) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU**, and **CPU** — with one-click download & status right inside Settings |
 | ✨ **Animated Floating HUD (Dot Scope / Wave / Bars)** | Smooth 60 FPS spring pop-up, Hex-style glowing **Dot Scope** voice matrix, fluid **Wave** or **Bars**, plus **Bottom / Top / Near Cursor / Custom** positioning |
 | 🔊 **8 Pleasant Sound Packs + Custom `.wav` & Volume** | Mechanical *Thock*, *Soft Drop*, *Minimal Click*, *Warm Wood*, *Crystal Chime*, *Analog*, *Pop*, *Classic*, or your own `.wav` files with a **0–100% volume slider** and live preview |
 | ⌨️ **Hybrid Hotkey + Pre-Roll Buffer + Paste Last** | Hold to talk, **double-tap to lock** hands-free recording, **Esc** to cancel, **450 ms pre-roll** + **200 ms tail** so syllables are never clipped, and **`Ctrl+Alt+V`** to re-paste |
@@ -76,14 +76,18 @@
 
 ---
 
-### 🧠 Speech Models (GigaAM v3, Parakeet v3 & Whisper)
+### 🧠 Speech Models (Telegram TinyASR, GigaAM v4/v3, Parakeet v3 & Whisper)
 
-You can switch between **11 built-in models** anytime in **Settings → Speech & AI** *(language-specific models are automatically filtered by your interface or selected speech language)*:
+You can switch between **15 built-in models** anytime in **Settings → General**, check their downloaded status, and download or remove models with one click *(language-specific models are automatically filtered by your interface or selected speech language)*:
 
 | Model | Download Size | Speed | Best For |
 | :--- | :---: | :---: | :--- |
-| **`gigaam-v3-e2e-rnnt`** *(Russian UI/speech)* | **~216 MB** *(ONNX)* | ⚡⚡⚡⚡⚡ Instant | Sber GigaAM v3 Russian ASR with built-in punctuation — works ultra-fast on any CPU/GPU without CUDA! |
-| **`parakeet-tdt-0.6b-v3`** | **~630 MB** *(ONNX)* | ⚡⚡⚡⚡⚡ Instant | NVIDIA Parakeet v3 covering 25 European languages (incl. EN & RU) with punctuation, zero CUDA needed |
+| **`tinyasr-en-ru-uk`** *(RU / UK)* | **~46 MB** *(ONNX INT4)* | ⚡⚡⚡⚡⚡ Instant | Official Telegram TinyASR for Russian, English & Ukrainian — ultra-compact with punctuation, zero CUDA! |
+| **`tinyasr-en-es-it-pt`** *(EN / ES / IT / PT)* | **~45 MB** *(ONNX INT4)* | ⚡⚡⚡⚡⚡ Instant | Official Telegram TinyASR for English, Spanish, Italian & Portuguese — ~45 MB on CPU |
+| **`tinyasr-fr-de`** *(FR / DE)* | **~45 MB** *(ONNX INT4)* | ⚡⚡⚡⚡⚡ Instant | Official Telegram TinyASR for French & German — ~45 MB on CPU |
+| **`gigaam-v4-e2e-rnnt`** *(RU / UK)* | **~241 MB** *(ONNX INT8)* | ⚡⚡⚡⚡⚡ Instant | Latest Sber GigaAM v4 (GigaChat) for Russian + English with punctuation & capitalization — no CUDA needed! |
+| **`gigaam-v3-e2e-rnnt`** *(RU)* | **~216 MB** *(ONNX INT8)* | ⚡⚡⚡⚡⚡ Instant | Classic Sber GigaAM v3 (GigaChat) Russian ASR with built-in punctuation |
+| **`parakeet-tdt-0.6b-v3`** | **~630 MB** *(ONNX INT8)* | ⚡⚡⚡⚡⚡ Instant | NVIDIA Parakeet v3 covering 25 European languages (incl. EN & RU) with punctuation, zero CUDA needed |
 | **`large-v3-turbo-int8`** *(rec. GPU)* | ~770 MB *(547 MB Vulkan)* | ⚡⚡⚡⚡ Fastest GPU | 2× faster download & half VRAM, top accuracy across 99 languages |
 | **`large-v3-turbo-ru`** *(Russian UI/speech)* | ~770 MB | ⚡⚡⚡⚡ Fast GPU | Fine-tuned specifically for Russian speech & punctuation |
 | **`large-v3-turbo`** *(FP16)* | ~1.5 GB | ⚡⚡⚡ Fast GPU | Full-precision turbo model |
@@ -133,7 +137,7 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 | Возможность | Что это даёт |
 | :--- | :--- |
-| ⚡ **GigaAM v3, Parakeet v3 и 9 моделей Whisper** | Молниеносные ONNX-модели (**GigaAM v3 всего 216 МБ** для русского, **Parakeet v3 630 МБ** на 25 языков) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU** и **CPU** |
+| ⚡ **Telegram TinyASR, GigaAM v4/v3, Parakeet v3 и 9 моделей Whisper** | Молниеносные ONNX-модели (**Telegram TinyASR всего ~46 МБ**, **Сбер GigaAM v4 / GigaChat ~241 МБ** для RU+EN, **GigaAM v3 ~216 МБ**, **Parakeet v3 ~630 МБ**) + **NVIDIA CUDA**, **AMD/Intel Vulkan GPU** и **CPU** — со скачиванием и статусом прямо в Настройках |
 | ✨ **Анимированная плашка HUD (Dot Scope / Волна / Столбики)** | Плавное 60 FPS появление, живая сетка точек **Dot Scope**, светящаяся **Волна** или эквалайзер + позиция **Снизу / Сверху / У курсора / Своя** |
 | 🔊 **8 приятных наборов звуков + свой `.wav` и громкость** | Механический *Thock*, *Мягкая капля*, *Клик*, *Дерево*, *Перезвон*, *Аналог*, *Поп*, *Классика* или свой `.wav` с **ползунком громкости 0–100%** и прослушиванием |
 | ⌨️ **Гибридная клавиша + предзапись 450 мс + повтор вставки** | Удержание или **двойное нажатие для фиксации** без удержания, **`Esc`** для отмены, буфер **450 мс до нажатия + 200 мс хвост** и **`Ctrl+Alt+V`** для повторной вставки |
@@ -178,14 +182,18 @@ Open **Settings → Uninstall app...** or uninstall via **Windows Settings → A
 
 ---
 
-### 🧠 Модели распознавания (GigaAM v3, Parakeet v3 и Whisper)
+### 🧠 Модели распознавания (Telegram TinyASR, GigaAM v4/v3, Parakeet v3 и Whisper)
 
-В **Настройках → Речь и модели** доступно **11 моделей** на выбор *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
+В **Настройках → Основные** доступно **15 моделей** на выбор — прямо рядом с выбором модели видно, скачана ли она, есть кнопка **«Скачать»** с прогресс-баром и кнопка удаления *(специализированные языковые модели показываются автоматически под язык интерфейса или выбранный язык речи)*:
 
 | Модель | Размер | Скорость | Кому подходит |
 | :--- | :---: | :---: | :--- |
-| **`gigaam-v3-e2e-rnnt`** *(для RU)* | **~216 МБ** *(ONNX)* | ⚡⚡⚡⚡⚡ Мгновенно | Русская модель от Сбера со знаками препинания — летает на любом ПК без CUDA! |
-| **`parakeet-tdt-0.6b-v3`** | **~630 МБ** *(ONNX)* | ⚡⚡⚡⚡⚡ Мгновенно | NVIDIA Parakeet v3 на 25 языков (RU + EN и др.) со знаками, без CUDA |
+| **`tinyasr-en-ru-uk`** *(для RU / UK)* | **~46 МБ** *(ONNX INT4)* | ⚡⚡⚡⚡⚡ Мгновенно | Официальная модель **Telegram TinyASR** (RU + EN + UK) со знаками препинания — весит всего 46 МБ, летает на любом CPU! |
+| **`tinyasr-en-es-it-pt`** *(для EN / ES / IT / PT)* | **~45 МБ** *(ONNX INT4)* | ⚡⚡⚡⚡⚡ Мгновенно | Telegram TinyASR для английского, испанского, итальянского и португальского (~45 МБ) |
+| **`tinyasr-fr-de`** *(для FR / DE)* | **~45 МБ** *(ONNX INT4)* | ⚡⚡⚡⚡⚡ Мгновенно | Telegram TinyASR для французского и немецкого (~45 МБ) |
+| **`gigaam-v4-e2e-rnnt`** *(для RU / UK)* | **~241 МБ** *(ONNX INT8)* | ⚡⚡⚡⚡⚡ Мгновенно | Новейшая модель от **Сбера / GigaChat (GigaAM v4)** для русского и английского со знаками — без CUDA! |
+| **`gigaam-v3-e2e-rnnt`** *(для RU)* | **~216 МБ** *(ONNX INT8)* | ⚡⚡⚡⚡⚡ Мгновенно | Классическая русская модель **Сбер / GigaChat (GigaAM v3)** со знаками препинания |
+| **`parakeet-tdt-0.6b-v3`** | **~630 МБ** *(ONNX INT8)* | ⚡⚡⚡⚡⚡ Мгновенно | NVIDIA Parakeet v3 на 25 языков (RU + EN и др.) со знаками, без CUDA |
 | **`large-v3-turbo-int8`** *(реком. GPU)* | ~770 МБ *(547 МБ Vulkan)* | ⚡⚡⚡⚡ Быстро | В 2× быстрее скачивается и меньше VRAM, топ-точность на 99 языках |
 | **`large-v3-turbo-ru`** *(для RU)* | ~770 МБ | ⚡⚡⚡⚡ Быстро | Дообучена специально под русский язык и пунктуацию |
 | **`large-v3-turbo`** *(FP16)* | ~1.5 ГБ | ⚡⚡⚡ Быстро | Полная точность FP16 |

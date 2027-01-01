@@ -963,7 +963,15 @@ class VoiceController(QObject):
         )
         set_autostart(new_cfg.autostart, APP_DIR)
 
-        if new_cfg.model_size != old_model or new_cfg.device != old_device:
+        if (
+            new_cfg.model_size != old_model
+            or new_cfg.device != old_device
+            or (
+                not self._transcriber.is_loaded
+                and not self._transcriber.is_sleeping
+                and not self._transcriber.is_loading
+            )
+        ):
             self._load_model_async(show_toast=False, skip_warmup=False)
         elif not self._transcriber.is_loading and not self._recorder.is_recording and not self._transcribing:
             self._set_ui_state("idle")

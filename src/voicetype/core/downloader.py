@@ -29,13 +29,66 @@ def format_progress_detail(done: int, total: int, speed_bps: float = 0.0) -> str
     return base
 
 
-def _probe_http(url: str, timeout: int = 15) -> Tuple[int, bool]:
-    """Return (content_length, supports_range) via HEAD request."""
+def _probe_http_details(url: str, timeout: int = 15) -> Tuple[int, bool, str]:
+    """Return (content_length, supports_range, final_url) via HEAD request."""
     req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         accept = str(resp.headers.get("Accept-Ranges") or "").lower()
-        return total, ("bytes" in accept and total > 0)
+        final_url = resp.geturl() if hasattr(resp, "geturl") else url
+        return total, ("bytes" in accept and total > 0), (final_url or url)
+
+
+def _probe_http(url: str, timeout: int = 15) -> Tuple[int, bool]:
+    """Return (content_length, supports_range) via HEAD request."""
+    total, supports_range, _final = _probe_http_details(url, timeout=timeout)
+    return total, supports_range
+
+
+def _download_single_stream(
+    url: str,
+    dest_path: Path,
+    tmp_path: Path,
+    *,
+    expected_total: int = 0,
+    on_progress: Optional[ProgressCallback] = None,
+    timeout: int = 45,
+) -> Path:
+    t0 = time.monotonic()
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    done = 0
+    last_emit = 0.0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            hdr_total = int(resp.headers.get("Content-Length") or 0)
+            total = hdr_total or expected_total
+            with open(tmp_path, "wb") as out:
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+                    done += len(chunk)
+                    now = time.monotonic()
+                    if on_progress and (now - last_emit >= 0.15 or (total > 0 and done >= total)):
+                        last_emit = now
+                        speed = done / max(0.05, now - t0)
+                        on_progress(done, total, speed)
+        if total > 0 and done != total:
+            raise RuntimeError(f"Incomplete download ({done} / {total} bytes)")
+        if done == 0:
+            raise RuntimeError("Downloaded 0 bytes")
+        if on_progress:
+            speed = done / max(0.05, time.monotonic() - t0)
+            on_progress(done, total or done, speed)
+        os.replace(tmp_path, dest_path)
+        return dest_path
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _fetch_range_bytes(url: str, start: int, end: int, timeout: int = 30, retries: int = 3) -> bytes:
@@ -55,6 +108,10 @@ def _fetch_range_bytes(url: str, start: int, end: int, timeout: int = 30, retrie
     raise RuntimeError(f"Range fetch failed ({start}-{end}): {last_err}")
 
 
+class _RangeNotSupportedError(RuntimeError):
+    """Raised when a server ignores the HTTP Range header and returns full 200 OK."""
+
+
 def download_file_parallel(
     url: str,
     dest_path: Path,
@@ -69,34 +126,24 @@ def download_file_parallel(
 
     total = 0
     supports_range = False
+    resolved_url = url
     try:
-        total, supports_range = _probe_http(url, timeout=15)
+        total, supports_range, resolved_url = _probe_http_details(url, timeout=15)
     except Exception:
         pass
 
-    t0 = time.monotonic()
-
     # Single-stream fallback for small files (< 4 MB) or servers without byte-range support
     if not supports_range or total < 4 * 1024 * 1024 or max_workers <= 1:
-        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-        done = 0
-        last_emit = 0.0
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            total = total or int(resp.headers.get("Content-Length") or 0)
-            with open(tmp_path, "wb") as out:
-                while True:
-                    chunk = resp.read(256 * 1024)
-                    if not chunk:
-                        break
-                    out.write(chunk)
-                    done += len(chunk)
-                    now = time.monotonic()
-                    if on_progress and (now - last_emit >= 0.15 or done == total):
-                        last_emit = now
-                        speed = done / max(0.05, now - t0)
-                        on_progress(done, total, speed)
-        os.replace(tmp_path, dest_path)
-        return dest_path
+        return _download_single_stream(
+            url,
+            dest_path,
+            tmp_path,
+            expected_total=total,
+            on_progress=on_progress,
+            timeout=timeout,
+        )
+
+    t0 = time.monotonic()
 
     # Multi-stream parallel HTTP Range download
     chunk_size = max(1 * 1024 * 1024, (total + max_workers * 4 - 1) // (max_workers * 4))
@@ -108,60 +155,100 @@ def download_file_parallel(
         ranges.append((offset, end))
         offset = end + 1
 
-    # Pre-allocate destination file so worker threads write disjoint byte slices cleanly
-    with open(tmp_path, "wb") as f:
-        f.truncate(total)
+    # Single shared file handle protected by write_lock avoids Windows concurrent handle/AV conflicts
+    out_file = open(tmp_path, "wb")
+    out_file.truncate(total)
 
     lock = threading.Lock()
+    write_lock = threading.Lock()
     progress_state = {"done": 0, "last_emit": 0.0}
 
     def _download_slice(start: int, end: int) -> None:
+        expected_len = end - start + 1
         last_err: Optional[Exception] = None
         for attempt in range(3):
+            target_url = resolved_url if attempt == 0 else url
+            written_this_attempt = 0
             try:
                 req = urllib.request.Request(
-                    url,
+                    target_url,
                     headers={"User-Agent": USER_AGENT, "Range": f"bytes={start}-{end}"},
                 )
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    status = getattr(resp, "status", None)
+                    if status is not None and status != 206:
+                        raise _RangeNotSupportedError(f"Expected HTTP 206, got {status}")
                     pos = start
-                    with open(tmp_path, "r+b") as out:
-                        out.seek(pos)
-                        while True:
-                            buf = resp.read(256 * 1024)
-                            if not buf:
-                                break
-                            out.write(buf)
-                            pos += len(buf)
-                            with lock:
-                                progress_state["done"] += len(buf)
-                                done_now = progress_state["done"]
-                                now = time.monotonic()
-                                should_emit = on_progress is not None and (
-                                    now - progress_state["last_emit"] >= 0.15 or done_now >= total
-                                )
-                                if should_emit:
-                                    progress_state["last_emit"] = now
-                            if should_emit and on_progress is not None:
-                                speed = done_now / max(0.05, now - t0)
-                                on_progress(min(done_now, total), total, speed)
+                    while True:
+                        buf = resp.read(256 * 1024)
+                        if not buf:
+                            break
+                        if written_this_attempt + len(buf) > expected_len:
+                            raise _RangeNotSupportedError("Range slice exceeded expected byte count")
+                        with write_lock:
+                            out_file.seek(pos)
+                            out_file.write(buf)
+                        pos += len(buf)
+                        written_this_attempt += len(buf)
+                        with lock:
+                            progress_state["done"] += len(buf)
+                            done_now = progress_state["done"]
+                            now = time.monotonic()
+                            should_emit = on_progress is not None and (
+                                now - progress_state["last_emit"] >= 0.15 or done_now >= total
+                            )
+                            if should_emit:
+                                progress_state["last_emit"] = now
+                        if should_emit and on_progress is not None:
+                            speed = done_now / max(0.05, now - t0)
+                            on_progress(min(done_now, total), total, speed)
+                if written_this_attempt != expected_len:
+                    raise RuntimeError(
+                        f"Short range read ({written_this_attempt}/{expected_len} bytes)"
+                    )
                 return
+            except _RangeNotSupportedError:
+                raise
             except Exception as exc:
+                if written_this_attempt:
+                    with lock:
+                        progress_state["done"] = max(0, progress_state["done"] - written_this_attempt)
                 last_err = exc
                 if attempt < 2:
                     time.sleep(0.5 * (attempt + 1))
         raise RuntimeError(f"Parallel chunk {start}-{end} failed: {last_err}")
 
     try:
-        with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            futures = [pool.submit(_download_slice, s, e) for s, e in ranges]
-            for fut in as_completed(futures):
-                fut.result()
+        try:
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [pool.submit(_download_slice, s, e) for s, e in ranges]
+                for fut in as_completed(futures):
+                    fut.result()
+        finally:
+            out_file.close()
+
+        actual_size = tmp_path.stat().st_size if tmp_path.exists() else 0
+        if actual_size != total:
+            raise RuntimeError(f"Parallel download size mismatch ({actual_size} != {total})")
         if on_progress:
             speed = total / max(0.05, time.monotonic() - t0)
             on_progress(total, total, speed)
         os.replace(tmp_path, dest_path)
         return dest_path
+    except _RangeNotSupportedError:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        log.info("Server ignored HTTP Range for %s; falling back to single stream", dest_path.name)
+        return _download_single_stream(
+            url,
+            dest_path,
+            tmp_path,
+            expected_total=total,
+            on_progress=on_progress,
+            timeout=timeout,
+        )
     except Exception:
         try:
             tmp_path.unlink(missing_ok=True)

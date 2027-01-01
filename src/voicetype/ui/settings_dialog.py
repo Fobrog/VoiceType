@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import threading
 from typing import Optional
 
 import numpy as np
@@ -43,6 +44,12 @@ from voicetype import APP_NAME, APP_VERSION
 from voicetype.config import AppConfig
 from voicetype.core.audio import SOUND_THEMES, list_input_devices, preview_sound_theme
 from voicetype.core.history import DictationHistoryStore, HistoryEntry
+from voicetype.core.speech import (
+    delete_single_model,
+    download_model_only,
+    get_model_approx_size_mb,
+    get_model_download_status,
+)
 from voicetype.i18n import (
     get_language,
     priority_language_choices,
@@ -518,6 +525,10 @@ DARK_STYLE = build_dark_style(100)
 
 # (model_key, i18n_label_key, allowed_languages or None for universal models)
 MODEL_CATALOG: list[tuple[str, str, Optional[frozenset[str]]]] = [
+    ("tinyasr-en-ru-uk", "model_tinyasr_en_ru_uk", frozenset({"ru", "uk"})),
+    ("tinyasr-en-es-it-pt", "model_tinyasr_en_es_it_pt", frozenset({"en", "es", "it", "pt"})),
+    ("tinyasr-fr-de", "model_tinyasr_fr_de", frozenset({"fr", "de"})),
+    ("gigaam-v4-e2e-rnnt", "model_gigaam_v4", frozenset({"ru", "uk"})),
     ("gigaam-v3-e2e-rnnt", "model_gigaam_v3", frozenset({"ru"})),
     ("parakeet-tdt-0.6b-v3", "model_parakeet_v3", None),
     ("large-v3-turbo-int8", "model_turbo_int8", None),
@@ -727,6 +738,9 @@ class SettingsDialog(FramelessDialog):
     paste_history_requested = Signal(str)
     history_changed = Signal()
     _captured_hotkey_sig = Signal(str)
+    _model_dl_progress_sig = Signal(str, str, int, str)  # (model_key, stage, pct, detail)
+    _model_dl_done_sig = Signal(str)
+    _model_dl_error_sig = Signal(str, str)
 
     _TAB_META: list[tuple[str, str]] = [
         ("sliders", "tab_general"),
@@ -799,7 +813,12 @@ class SettingsDialog(FramelessDialog):
 
         self._test_stream: Optional[sd.InputStream] = None
         self._test_level: float = 0.0
+        self._downloading_model: Optional[str] = None
+        self._model_dl_errors: dict[str, str] = {}
         self._captured_hotkey_sig.connect(self._finish_hotkey_capture)
+        self._model_dl_progress_sig.connect(self._on_model_dl_progress)
+        self._model_dl_done_sig.connect(self._on_model_dl_done)
+        self._model_dl_error_sig.connect(self._on_model_dl_error)
 
         # Frameless outer shell (crisp 1px border + native Windows 11 rounded corners)
         outer = QVBoxLayout(self)
@@ -1146,14 +1165,55 @@ class SettingsDialog(FramelessDialog):
             search_tags="priority fallback language",
         )
 
+        self._model_box = QWidget()
+        model_v = QVBoxLayout(self._model_box)
+        model_v.setContentsMargins(0, 0, 0, 0)
+        model_v.setSpacing(6)
+
         self._model_combo = self._new_combo(330)
+        self._model_combo.view().setMinimumWidth(480)
+        self._model_combo.currentIndexChanged.connect(self._on_model_selection_changed)
+        model_v.addWidget(self._model_combo)
+
+        model_act_row = QHBoxLayout()
+        model_act_row.setContentsMargins(0, 0, 0, 0)
+        model_act_row.setSpacing(8)
+        self._model_status_lbl = QLabel("")
+        self._model_status_lbl.setObjectName("RowSub")
+        self._model_status_lbl.setWordWrap(True)
+        model_act_row.addWidget(self._model_status_lbl, 1)
+
+        self._model_dl_btn = QPushButton(t("btn_download_model"))
+        self._model_dl_btn.setObjectName("PresetBtn")
+        self._model_dl_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._model_dl_btn.clicked.connect(self._on_download_model_clicked)
+        model_act_row.addWidget(self._model_dl_btn)
+
+        self._model_del_btn = QPushButton()
+        self._model_del_btn.setObjectName("PresetBtn")
+        self._model_del_btn.setFixedSize(28, 26)
+        self._model_del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._model_del_btn.setToolTip(t("tip_delete_model"))
+        self._model_del_btn.clicked.connect(self._on_delete_model_clicked)
+        self._model_del_btn.hide()
+        model_act_row.addWidget(self._model_del_btn)
+        model_v.addLayout(model_act_row)
+
+        self._model_dl_bar = QProgressBar()
+        self._model_dl_bar.setRange(0, 100)
+        self._model_dl_bar.setValue(0)
+        self._model_dl_bar.setTextVisible(False)
+        self._model_dl_bar.setFixedHeight(6)
+        self._model_dl_bar.hide()
+        model_v.addWidget(self._model_dl_bar)
+
         self._add_row(
             0,
             dict_card,
             _clean_lbl("lbl_model"),
-            self._model_combo,
+            self._model_box,
             icon_name="sparkles",
-            search_tags="whisper gigaam parakeet model ai onnx",
+            search_tags="whisper gigaam gigachat telegram tinyasr parakeet model ai onnx download",
         )
         lay.addWidget(dict_card)
 
@@ -2090,6 +2150,10 @@ class SettingsDialog(FramelessDialog):
         self._min_btn.setIcon(make_line_icon("minimize", th.text_muted, 14))
         self._close_btn.setIcon(make_line_icon("close", th.text_muted, 14))
         self._refresh_mic_btn.setIcon(make_line_icon("refresh", th.text_muted, 15))
+        if hasattr(self, "_model_dl_btn"):
+            self._model_dl_btn.setIcon(make_line_icon("download", th.accent, 14))
+            self._model_del_btn.setIcon(make_line_icon("trash", th.text_muted, 14))
+            self._refresh_model_download_status()
         self._refresh_nav_icons()
 
         for sw in self._all_toggles:
@@ -2112,6 +2176,8 @@ class SettingsDialog(FramelessDialog):
         for cb in self._all_combos:
             base_w = getattr(cb, "_base_width", 300)
             cb.setFixedWidth(int(round(base_w * min(1.22, max(0.85, s)))))
+        if hasattr(self, "_model_box") and hasattr(self, "_model_combo"):
+            self._model_box.setFixedWidth(self._model_combo.width())
         self._zoom_reset_btn.setText(f"{self._font_scale}%")
         if hasattr(self, "_scale_val_lbl"):
             self._scale_val_lbl.setText(f"{self._font_scale}%")
@@ -2373,6 +2439,138 @@ class SettingsDialog(FramelessDialog):
                 self._select_combo_data(self._model_combo, "large-v3-turbo-int8")
         finally:
             self._model_combo.blockSignals(was_blocked)
+        self._refresh_model_download_status()
+
+    def _on_model_selection_changed(self) -> None:
+        self._refresh_model_download_status()
+
+    def _refresh_model_download_status(self) -> None:
+        if not hasattr(self, "_model_status_lbl"):
+            return
+        model_key = self._model_combo.currentData() or ""
+        if not model_key:
+            self._model_status_lbl.setText("")
+            self._model_dl_btn.hide()
+            self._model_del_btn.hide()
+            self._model_dl_bar.hide()
+            return
+
+        th = self._theme
+        if self._downloading_model == model_key:
+            self._model_dl_btn.hide()
+            self._model_del_btn.hide()
+            self._model_dl_bar.show()
+            return
+
+        self._model_dl_bar.hide()
+        is_dl, size_bytes = get_model_download_status(model_key)
+        if is_dl:
+            size_txt = format_size(size_bytes) if size_bytes > 0 else format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
+            ok_col = "#059669" if th.is_light else "#34D399"
+            self._model_status_lbl.setStyleSheet(f"color: {ok_col}; font-weight: 600;")
+            self._model_status_lbl.setText(f"✓ {t('model_status_installed', size=size_txt)}")
+            self._model_dl_btn.hide()
+            self._model_del_btn.setEnabled(self._downloading_model is None)
+            self._model_del_btn.show()
+        else:
+            err = self._model_dl_errors.get(model_key, "")
+            if err:
+                err_col = "#DC2626" if th.is_light else "#F87171"
+                self._model_status_lbl.setStyleSheet(f"color: {err_col};")
+                self._model_status_lbl.setText(t("err_model_download_failed", err=err[:90]))
+            else:
+                approx_txt = format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
+                self._model_status_lbl.setStyleSheet(f"color: {th.text_subtle};")
+                self._model_status_lbl.setText(t("model_status_not_downloaded", size=approx_txt))
+            self._model_dl_btn.setText(t("btn_download_model"))
+            self._model_dl_btn.setEnabled(self._downloading_model is None)
+            self._model_dl_btn.show()
+            self._model_del_btn.hide()
+
+    def _on_download_model_clicked(self) -> None:
+        model_key = self._model_combo.currentData() or ""
+        if not model_key or self._downloading_model is not None:
+            return
+        self._downloading_model = model_key
+        self._model_dl_errors.pop(model_key, None)
+        self._model_dl_bar.setRange(0, 100)
+        self._model_dl_bar.setValue(0)
+        self._model_dl_bar.show()
+        self._model_status_lbl.setStyleSheet(f"color: {self._theme.accent}; font-weight: 600;")
+        self._model_status_lbl.setText(t("model_status_downloading", pct=0, detail=""))
+        self._model_dl_btn.hide()
+        self._model_del_btn.hide()
+
+        def worker() -> None:
+            def _on_prog(stage: str, pct: int, detail: str) -> None:
+                try:
+                    self._model_dl_progress_sig.emit(model_key, stage, pct, detail)
+                except RuntimeError:
+                    pass
+
+            try:
+                download_model_only(model_key, on_progress=_on_prog)
+                try:
+                    self._model_dl_done_sig.emit(model_key)
+                except RuntimeError:
+                    pass
+            except Exception as exc:
+                try:
+                    self._model_dl_error_sig.emit(model_key, str(exc))
+                except RuntimeError:
+                    pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_model_dl_progress(self, model_key: str, _stage: str, pct: int, detail: str) -> None:
+        if self._downloading_model != model_key:
+            return
+        if (self._model_combo.currentData() or "") != model_key:
+            return
+        self._model_dl_bar.show()
+        if pct < 0:
+            self._model_dl_bar.setRange(0, 0)
+            pct_show = 0
+        else:
+            if self._model_dl_bar.maximum() == 0:
+                self._model_dl_bar.setRange(0, 100)
+            pct_show = max(0, min(100, int(pct)))
+            self._model_dl_bar.setValue(pct_show)
+        det_suffix = f"  •  {detail}" if detail else ""
+        self._model_status_lbl.setStyleSheet(f"color: {self._theme.accent}; font-weight: 600;")
+        self._model_status_lbl.setText(t("model_status_downloading", pct=pct_show, detail=det_suffix))
+
+    def _on_model_dl_done(self, model_key: str) -> None:
+        if self._downloading_model == model_key:
+            self._downloading_model = None
+        self._model_dl_errors.pop(model_key, None)
+        self._refresh_model_download_status()
+
+    def _on_model_dl_error(self, model_key: str, err: str) -> None:
+        if self._downloading_model == model_key:
+            self._downloading_model = None
+        self._model_dl_errors[model_key] = err
+        self._refresh_model_download_status()
+
+    def _on_delete_model_clicked(self) -> None:
+        model_key = self._model_combo.currentData() or ""
+        if not model_key or self._downloading_model is not None:
+            return
+        is_dl, size_bytes = get_model_download_status(model_key)
+        if not is_dl:
+            self._refresh_model_download_status()
+            return
+        size_txt = format_size(size_bytes) if size_bytes > 0 else format_size(get_model_approx_size_mb(model_key) * 1024 * 1024)
+        ans = QMessageBox.question(
+            self,
+            t("settings_title", app=APP_NAME),
+            t("msg_delete_model_confirm", model=model_key, size=size_txt),
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            delete_single_model(model_key)
+            self._refresh_model_download_status()
 
     def _on_ui_language_changed(self) -> None:
         if not hasattr(self, "_model_combo") or not hasattr(self, "_lang_combo"):

@@ -22,9 +22,17 @@ from voicetype.core.cuda import (
 )
 from voicetype.core.downloader import format_progress_detail
 from voicetype.core.gpu import detect_gpus
-from voicetype.core.onnx_asr_engine import OnnxAsrEngine, is_onnx_asr_model
+from voicetype.core.onnx_asr_engine import (
+    ONNX_ASR_MODELS,
+    OnnxAsrEngine,
+    delete_onnx_model,
+    ensure_onnx_model_downloaded,
+    get_onnx_model_disk_status,
+    is_onnx_asr_model,
+)
 from voicetype.core.vulkan_whisper import VulkanWhisperServer
 from voicetype.i18n import resolve_priority_language, t
+from voicetype.system.uninstall import dir_size_bytes
 
 # Register pip-installed CUDA / cuDNN DLLs BEFORE importing ctranslate2 / faster_whisper
 register_cuda_dlls()
@@ -189,6 +197,124 @@ CUSTOM_MODEL_REPOS: dict[str, tuple[str, Optional[str]]] = {
 }
 
 _INT8_PREFERRED_MODELS = {"large-v3-turbo-int8", "large-v3-turbo-ru"}
+
+APPROX_MODEL_SIZE_MB: dict[str, int] = {
+    "tinyasr-en-ru-uk": 46,
+    "tinyasr-en-es-it-pt": 45,
+    "tinyasr-fr-de": 45,
+    "gigaam-v4-e2e-rnnt": 241,
+    "gigaam-v3-e2e-rnnt": 216,
+    "parakeet-tdt-0.6b-v3": 630,
+    "large-v3-turbo-int8": 770,
+    "large-v3-turbo-ru": 770,
+    "large-v3-turbo": 1540,
+    "large-v3": 2950,
+    "distil-large-v3.5": 1430,
+    "medium": 1450,
+    "small": 465,
+    "base": 140,
+    "tiny": 72,
+}
+
+
+def get_model_approx_size_mb(model_size: str) -> int:
+    key = (model_size or "").strip()
+    if key in ONNX_ASR_MODELS:
+        return ONNX_ASR_MODELS[key].approx_size_mb
+    return APPROX_MODEL_SIZE_MB.get(key, 500)
+
+
+def _find_cached_whisper_dir(model_size: str, download_root: Optional[str] = None) -> Optional[Path]:
+    """Return local cached directory for a CTranslate2 Whisper model if already downloaded, else None."""
+    repo_id, subfolder = _resolve_model_repo(model_size)
+    patterns = (
+        [f"{subfolder}/{p}" for p in _WHISPER_ALLOW_PATTERNS]
+        if subfolder
+        else _WHISPER_ALLOW_PATTERNS
+    )
+    roots: list[Optional[str]] = []
+    if download_root is not None:
+        roots.append(download_root)
+    else:
+        if IS_FROZEN:
+            roots.append(str(MODELS_DIR))
+        else:
+            roots.append(None)
+            if MODELS_DIR.is_dir():
+                roots.append(str(MODELS_DIR))
+
+    for root in roots:
+        try:
+            if subfolder is None and model_size not in CUSTOM_MODEL_REPOS:
+                cached = _fw_download_model(model_size, local_files_only=True, cache_dir=root)
+                if cached and os.path.isfile(os.path.join(cached, "model.bin")):
+                    return Path(cached)
+            elif repo_id:
+                kw: dict = {"allow_patterns": patterns, "local_files_only": True}
+                if root is not None:
+                    kw["cache_dir"] = root
+                cached = huggingface_hub.snapshot_download(repo_id, **kw)
+                if cached:
+                    cand = os.path.join(cached, subfolder) if subfolder else cached
+                    if os.path.isfile(os.path.join(cand, "model.bin")):
+                        return Path(cand)
+        except Exception:
+            continue
+    return None
+
+
+def get_model_download_status(model_size: str) -> tuple[bool, int]:
+    """Return (is_downloaded, size_bytes_on_disk) for any supported ONNX or Whisper model."""
+    key = (model_size or "").strip()
+    if is_onnx_asr_model(key):
+        return get_onnx_model_disk_status(key)
+    cached_dir = _find_cached_whisper_dir(key)
+    if cached_dir is None:
+        return False, 0
+    return True, dir_size_bytes(cached_dir)
+
+
+def download_model_only(
+    model_size: str,
+    on_progress: Optional[Callable[[str, int, str], None]] = None,
+) -> Path:
+    """Download a model (ONNX or Whisper) into local storage with 0-100% progress reporting."""
+    key = (model_size or "").strip()
+    if is_onnx_asr_model(key):
+        return ensure_onnx_model_downloaded(key, on_progress=on_progress)
+    download_root = str(MODELS_DIR) if IS_FROZEN else None
+    if download_root:
+        MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    local_dir = _resolve_or_download_model(key, download_root, on_progress=on_progress)
+    return Path(local_dir)
+
+
+def delete_single_model(model_size: str) -> bool:
+    """Delete local downloaded files for one specific model. Returns True if anything was removed."""
+    import shutil
+
+    key = (model_size or "").strip()
+    if is_onnx_asr_model(key):
+        return delete_onnx_model(key)
+
+    repo_id, _sub = _resolve_model_repo(key)
+    if not repo_id:
+        return False
+    folder_name = "models--" + repo_id.replace("/", "--")
+    removed = False
+    roots: list[Path] = []
+    if MODELS_DIR.is_dir():
+        roots.append(MODELS_DIR)
+        roots.append(MODELS_DIR / "hub")
+    hf_home = Path(os.environ.get("HF_HOME") or (Path.home() / ".cache" / "huggingface"))
+    roots.append(hf_home / "hub")
+
+    for base in roots:
+        cand = base / folder_name
+        if cand.is_dir():
+            shutil.rmtree(cand, ignore_errors=True)
+            removed = True
+    return removed
 
 
 def _make_hf_progress_tqdm_class(
@@ -693,9 +819,13 @@ class WhisperTranscriber:
             lang_arg = None if lang_mode in ("auto", "ru_en", "auto_all") else lang_mode
             prompt_arg = initial_prompt.strip() or None
 
-            # ONNX ASR path (GigaAM v3 / Parakeet TDT v3)
+            # ONNX ASR path (Telegram TinyASR / GigaAM v4 & v3 / Parakeet TDT v3)
             if onnx_eng is not None and onnx_eng.is_loaded:
-                raw_text, default_lang = onnx_eng.transcribe(speech_for_model)
+                raw_text, default_lang = onnx_eng.transcribe(
+                    speech_for_model,
+                    language=lang_mode,
+                    priority_language=priority_language,
+                )
                 elapsed = time.perf_counter() - t0
                 cleaned = _clean_text(raw_text, speech_rms, vad_confirmed=True)
                 if not cleaned:

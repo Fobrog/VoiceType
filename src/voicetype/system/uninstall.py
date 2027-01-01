@@ -19,6 +19,8 @@ _WHISPER_CACHE_GLOBS = (
     "models--Systran--faster-whisper*",
     "models--mobiuslabsgmbh--faster-whisper*",
     "models--dropbox-dash--faster-whisper*",
+    "models--istupakov--*",
+    "models--TelegramMessenger--TinyASR*",
 )
 
 
