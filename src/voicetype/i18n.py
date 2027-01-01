@@ -487,6 +487,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Display a compact active language chip (RU, EN, …)",
         "cb_hud_glow": "Border glow",
         "sub_hud_glow": "Soft ambient halo around the floating HUD",
+        "cb_hud_show_border": "Show border outline",
+        "sub_hud_show_border": "Colored outline stroke around the floating panel",
     },
     "ru": {
         "already_running": "{app} уже запущен!\nПроверь значок микрофона в трее (возле часов) или плавающую кнопку на экране.",
@@ -857,6 +859,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Компактный индикатор активного языка (RU, EN, …)",
         "cb_hud_glow": "Свечение рамки",
         "sub_hud_glow": "Мягкий светящийся ореол вокруг плавающей плашки",
+        "cb_hud_show_border": "Показывать обводку",
+        "sub_hud_show_border": "Цветной контур по краю нижней панельки",
     },
     "uk": {
         "already_running": "{app} уже запущено!\nПеревір значок мікрофона в треї (біля годинника) або плаваючу кнопку на екрані.",
@@ -1227,6 +1231,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Компактний індикатор активної мови (UK, RU, EN, …)",
         "cb_hud_glow": "Світіння рамки",
         "sub_hud_glow": "М'який світловий ореол навколо плаваючої плашки",
+        "cb_hud_show_border": "Показувати обводку",
+        "sub_hud_show_border": "Кольоровий контур по краю нижньої панельки",
     },
     "es": {
         "already_running": "¡{app} ya está en ejecución!\nRevisa el icono del micrófono en la bandeja del sistema o el botón flotante.",
@@ -1597,6 +1603,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Muestra una etiqueta compacta del idioma activo (ES, EN, …)",
         "cb_hud_glow": "Brillo del borde",
         "sub_hud_glow": "Halo suave alrededor del indicador flotante",
+        "cb_hud_show_border": "Mostrar borde",
+        "sub_hud_show_border": "Contorno de color alrededor del panel flotante",
     },
     "de": {
         "already_running": "{app} läuft bereits!\nPrüfe das Mikrofon-Symbol im Infobereich oder die schwebende Schaltfläche.",
@@ -1967,6 +1975,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Kompaktes Kürzel der aktiven Sprache (DE, EN, …)",
         "cb_hud_glow": "Rahmen-Leuchten",
         "sub_hud_glow": "Sanfter Lichtschein rund um das schwebende HUD",
+        "cb_hud_show_border": "Rahmen anzeigen",
+        "sub_hud_show_border": "Farbige Konturlinie um das schwebende Panel",
     },
     "fr": {
         "already_running": "{app} est déjà lancé !\nVérifiez l'icône du micro dans la barre des tâches ou le bouton flottant.",
@@ -2337,6 +2347,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Afficher une puce compacte de la langue active (FR, EN, …)",
         "cb_hud_glow": "Lueur de bordure",
         "sub_hud_glow": "Halo ambiant doux autour du HUD flottant",
+        "cb_hud_show_border": "Afficher la bordure",
+        "sub_hud_show_border": "Contour coloré autour du panneau flottant",
     },
     "pt": {
         "already_running": "{app} já está em execução!\nVerifique o ícone do microfone na bandeja do sistema ou o botão flutuante.",
@@ -2707,6 +2719,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Exibe uma etiqueta compacta do idioma ativo (PT, EN, …)",
         "cb_hud_glow": "Brilho da borda",
         "sub_hud_glow": "Halo suave ao redor do HUD flutuante",
+        "cb_hud_show_border": "Mostrar borda",
+        "sub_hud_show_border": "Contorno colorido ao redor do painel flutuante",
     },
     "zh": {
         "already_running": "{app} 已在运行中！\n请查看系统托盘（时钟附近）的麦克风图标或屏幕上的悬浮按钮。",
@@ -3077,6 +3091,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "显示当前识别语言的紧凑标签（ZH、EN 等）",
         "cb_hud_glow": "边框光晕",
         "sub_hud_glow": "在悬浮条外围显示柔和的发光光晕",
+        "cb_hud_show_border": "显示边框轮廓",
+        "sub_hud_show_border": "在悬浮面板边缘显示彩色边框线",
     },
     "ja": {
         "already_running": "{app} はすでに起動しています！\nシステムトレイ（時計の近く）のマイクアイコンまたはフローティングボタンを確認してください。",
@@ -3447,6 +3463,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "現在の認識言語をコンパクトに表示します（JA、EN など）",
         "cb_hud_glow": "枠の光彩",
         "sub_hud_glow": "フローティング HUD の周囲に柔らかな発光を表示します",
+        "cb_hud_show_border": "枠線を表示",
+        "sub_hud_show_border": "フローティングパネルの周囲にカラー枠線を表示します",
     },
     "tr": {
         "already_running": "{app} zaten çalışıyor!\nSistem tepsisindeki mikrofon simgesini veya ekrandaki yüzen düğmeyi kontrol edin.",
@@ -3817,6 +3835,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "sub_hud_show_lang": "Etkin dil için kompakt bir etiket gösterir (TR, EN, …)",
         "cb_hud_glow": "Kenar parıltısı",
         "sub_hud_glow": "Yüzen göstergenin etrafında yumuşak ışık halesi",
+        "cb_hud_show_border": "Kenar çizgisini göster",
+        "sub_hud_show_border": "Yüzen panelin kenarında renkli çerçeve çizgisi",
     },
 }
 

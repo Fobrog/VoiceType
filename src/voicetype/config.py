@@ -182,6 +182,7 @@ class AppConfig:
     hud_show_timer: bool = False        # Show tabular M:SS elapsed timer during recording
     hud_show_lang: bool = False         # Show compact language badge (RU, EN, UK, ...)
     hud_glow: bool = True               # Show outer ambient halo glow around HUD
+    hud_show_border: bool = True        # Show colored outline stroke around bottom HUD
     hud_size: str = "medium"            # "compact", "medium", "wide"
     hud_shape: str = "pill"             # "pill", "rounded", "bar"
     hud_opacity: int = 95               # 40..100
@@ -255,9 +256,10 @@ class AppConfig:
         self.hud_show_timer = _coerce_bool(self.hud_show_timer, False)
         self.hud_show_lang = _coerce_bool(self.hud_show_lang, False)
         self.hud_glow = _coerce_bool(self.hud_glow, True)
+        self.hud_show_border = _coerce_bool(self.hud_show_border, True)
 
     def hud_options_dict(self) -> dict[str, Any]:
-        """Return all 11 HUD customization options as a dict matching FloatingMicButton / SettingsDialog."""
+        """Return all 12 HUD customization options as a dict matching FloatingMicButton / SettingsDialog."""
         return {
             "hud_show_mic": bool(self.hud_show_mic),
             "hud_show_text": bool(self.hud_show_text),
@@ -265,6 +267,7 @@ class AppConfig:
             "hud_show_timer": bool(self.hud_show_timer),
             "hud_show_lang": bool(self.hud_show_lang),
             "hud_glow": bool(self.hud_glow),
+            "hud_show_border": bool(self.hud_show_border),
             "hud_size": self.hud_size,
             "hud_shape": self.hud_shape,
             "hud_opacity": int(self.hud_opacity),

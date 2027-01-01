@@ -162,6 +162,7 @@ class FloatingMicButton(QWidget):
         self._hud_show_timer: bool = False
         self._hud_show_lang: bool = False
         self._hud_glow: bool = True
+        self._hud_show_border: bool = True
         self._hud_size: str = "medium"
         self._hud_shape: str = "pill"
         self._hud_opacity: int = 95
@@ -324,6 +325,8 @@ class FloatingMicButton(QWidget):
             self._hud_show_lang = bool(opts["hud_show_lang"])
         if "hud_glow" in opts:
             self._hud_glow = bool(opts["hud_glow"])
+        if "hud_show_border" in opts:
+            self._hud_show_border = bool(opts["hud_show_border"])
         if "hud_size" in opts:
             sz = str(opts["hud_size"] or "").strip().lower()
             self._hud_size = sz if sz in HUD_SIZES else "medium"
@@ -560,7 +563,13 @@ class FloatingMicButton(QWidget):
             self._status_text = ""
             self._rec_start_time = time.monotonic() - 4.0
             self._state_pulse = 0.75
-            self._level = 0.55
+            self._level = 0.58
+            if self._smooth_level < 0.35:
+                self._smooth_level = 0.58
+            self._energy_history = [
+                0.42 + 0.26 * (0.5 + 0.5 * math.sin(i * 0.45))
+                for i in range(len(self._energy_history))
+            ]
         elif self._state == self.STATE_RECORDING:
             self._state = self.STATE_IDLE
             self._status_text = ""
@@ -882,16 +891,17 @@ class FloatingMicButton(QWidget):
         grad.setColorAt(1.0, bg_bot)
         painter.fillPath(pill_path, grad)
 
-        # Subtle top glass specular highlight
-        painter.save()
-        painter.setClipPath(pill_path)
-        hl_col = QColor(255, 255, 255, 42 if th.is_light else 20)
-        painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 1.5), hl_col)
-        painter.restore()
+        # Subtle top glass specular highlight & crisp outline border (omitted when hud_show_border=False)
+        if self._hud_show_border:
+            painter.save()
+            painter.setClipPath(pill_path)
+            hl_col = QColor(255, 255, 255, 42 if th.is_light else 20)
+            painter.fillRect(QRectF(rect.left(), rect.top(), rect.width(), 1.5), hl_col)
+            painter.restore()
 
-        # Crisp border (1.5px when hud_glow=False for razor-sharp edge definition)
-        painter.setPen(QPen(border_color, 1.5 if not self._hud_glow else 1.4))
-        painter.drawPath(pill_path)
+            # Crisp border (1.5px when hud_glow=False for razor-sharp edge definition)
+            painter.setPen(QPen(border_color, 1.5 if not self._hud_glow else 1.4))
+            painter.drawPath(pill_path)
 
         # Optional left circular icon badge (reclaims space cleanly when hud_show_mic=False)
         if self._hud_size == "compact":
@@ -934,7 +944,11 @@ class FloatingMicButton(QWidget):
                     painter.drawEllipse(QPointF(cx, cy), halo_r, halo_r)
 
             painter.setBrush(accent)
-            painter.setPen(QPen(circle_rim, 1.35) if circle_rim is not None else Qt.PenStyle.NoPen)
+            painter.setPen(
+                QPen(circle_rim, 1.35)
+                if (circle_rim is not None and self._hud_show_border)
+                else Qt.PenStyle.NoPen
+            )
             painter.drawEllipse(circle_rect)
 
             self._draw_circle_icon(painter, cx, cy, icon_fg, scale=circle_d / 32.0)
@@ -1050,37 +1064,7 @@ class FloatingMicButton(QWidget):
         painter.setClipPath(bar_path)
 
         if self._state == self.STATE_RECORDING:
-            primary_col, secondary_col = self._recording_viz_colors()
-            energy = min(1.0, 0.24 + self._smooth_level * 0.92)
-            pulse = 0.5 + 0.5 * math.sin(self._phase * 1.25)
-            span = rect.width() * (0.30 + 0.70 * energy)
-            cx = rect.center().x()
-            e_rect = QRectF(cx - span / 2.0, rect.top(), span, rect.height())
-            e_grad = QLinearGradient(e_rect.left(), 0.0, e_rect.right(), 0.0)
-            edge = QColor(secondary_col)
-            edge.setAlpha(0)
-            mid = QColor(primary_col)
-            mid.setAlpha(int(215 + 40 * pulse))
-            core = QColor(secondary_col if not (th.is_light and rec_light_on_light) else primary_col)
-            core.setAlpha(255)
-            e_grad.setColorAt(0.0, edge)
-            e_grad.setColorAt(0.25, mid)
-            e_grad.setColorAt(0.5, core)
-            e_grad.setColorAt(0.75, mid)
-            e_grad.setColorAt(1.0, edge)
-            painter.fillRect(e_rect, e_grad)
-
-            # Gliding luminous highlight sheen
-            sheen_u = 0.5 + 0.42 * math.sin(self._phase * 1.4)
-            sheen_w = rect.width() * 0.24
-            sx = rect.left() + sheen_u * rect.width() - sheen_w / 2.0
-            s_grad = QLinearGradient(sx, 0.0, sx + sheen_w, 0.0)
-            s_col = QColor(255, 255, 255, 0)
-            s_peak = QColor(255, 255, 255, 90 if not th.is_light else 115)
-            s_grad.setColorAt(0.0, s_col)
-            s_grad.setColorAt(0.5, s_peak)
-            s_grad.setColorAt(1.0, s_col)
-            painter.fillRect(QRectF(sx, rect.top(), sheen_w, rect.height()), s_grad)
+            self._paint_bar_recording_anim(painter, rect)
         elif self._state == self.STATE_TRANSCRIBING:
             scan = 0.5 + 0.5 * math.sin(self._phase * 1.15)
             seg_w = rect.width() * 0.36
@@ -1124,11 +1108,129 @@ class FloatingMicButton(QWidget):
 
         painter.restore()
 
-        painter.setPen(QPen(border_color, 1.5 if not self._hud_glow else 1.2))
-        painter.drawPath(bar_path)
+        if self._hud_show_border:
+            painter.setPen(QPen(border_color, 1.5 if not self._hud_glow else 1.2))
+            painter.drawPath(bar_path)
 
         if self._show_close_button():
             self._draw_close_button(painter)
+
+    def _paint_bar_recording_anim(self, painter: QPainter, rect: QRectF) -> None:
+        """Draw the selected voice animation style distinctly inside the thin edge bar."""
+        th = self._theme
+        primary_col, secondary_col = self._recording_viz_colors()
+        pad_x = max(7.0, rect.height() * 0.72)
+        viz = QRectF(rect.left() + pad_x, rect.top() + 1.2, max(20.0, rect.width() - pad_x * 2.0), max(6.0, rect.height() - 2.4))
+        mid_y = viz.center().y()
+
+        # Subtle center ambient wash so the bar feels alive without drowning out the chosen animation
+        ambient_w = viz.width() * (0.55 + 0.35 * min(1.0, self._smooth_level))
+        ag = QLinearGradient(viz.center().x() - ambient_w / 2.0, 0.0, viz.center().x() + ambient_w / 2.0, 0.0)
+        a_edge = QColor(primary_col)
+        a_edge.setAlpha(0)
+        a_mid = QColor(primary_col)
+        a_mid.setAlpha(28 if not th.is_light else 24)
+        ag.setColorAt(0.0, a_edge)
+        ag.setColorAt(0.5, a_mid)
+        ag.setColorAt(1.0, a_edge)
+        painter.fillRect(rect, ag)
+
+        if self._anim_style == "wave":
+            # Flowing dual harmonic sine wave spanning the bar
+            max_amp = max(2.6, viz.height() * 0.43)
+            amp = max(1.9, (0.28 + self._smooth_level * 0.85) * max_amp)
+            steps = 36
+            for layer_idx, (phase_mult, freq_mult, width, alpha, base_qcol) in enumerate(
+                [
+                    (1.15, 7.5, 1.35, 130, secondary_col),
+                    (-1.65, 10.5, 2.0, 250, primary_col),
+                ]
+            ):
+                path = QPainterPath()
+                for i in range(steps + 1):
+                    u = i / steps
+                    env = math.sin(u * math.pi) ** 0.75
+                    x = viz.left() + u * viz.width()
+                    y = mid_y + math.sin(u * freq_mult + self._phase * phase_mult + layer_idx * 1.1) * amp * env
+                    if i == 0:
+                        path.moveTo(x, y)
+                    else:
+                        path.lineTo(x, y)
+                col = QColor(base_qcol)
+                col.setAlpha(alpha)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(col, width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                painter.drawPath(path)
+        elif self._anim_style == "bars":
+            # Crisp symmetric vertical mini-equalizer bars across the bar
+            n_bars = max(13, min(25, int(round(viz.width() / 6.8))))
+            if n_bars % 2 == 0:
+                n_bars += 1
+            bar_w = 2.6 if self._hud_size == "compact" else (3.2 if self._hud_size == "wide" else 2.9)
+            gap = max(2.0, (viz.width() - n_bars * bar_w) / max(1, n_bars - 1))
+            total_w = n_bars * bar_w + (n_bars - 1) * gap
+            start_x = viz.center().x() - total_w / 2.0
+            max_h = max(6.0, viz.height())
+            hist_len = len(self._energy_history)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for i in range(n_bars):
+                u = i / max(1, n_bars - 1)
+                env = 0.28 + 0.72 * (math.sin(u * math.pi) ** 0.85)
+                h_idx = min(hist_len - 1, int(u * (hist_len - 1)))
+                wave_mod = 0.52 + 0.48 * abs(math.sin(self._phase * 1.7 + i * 0.72))
+                energy = max(self._smooth_level * 0.85, self._energy_history[h_idx])
+                lvl = max(0.20, min(1.0, (0.20 + energy * 0.92) * env * wave_mod))
+                h = max(2.2, lvl * max_h)
+                col = QColor(primary_col if i % 2 == 0 else blend_hex(primary_col.name(), secondary_col.name(), 0.35))
+                col.setAlpha(int(175 + 80 * lvl))
+                painter.setBrush(col)
+                x = start_x + i * (bar_w + gap)
+                painter.drawRoundedRect(QRectF(x, mid_y - h / 2.0, bar_w, h), bar_w / 2.0, bar_w / 2.0)
+        elif self._anim_style == "none":
+            # Minimal calm centered pulsing recording dot inside the sleek bar
+            pulse = 0.5 + 0.5 * math.sin(self._phase * 0.85)
+            lift = 0.35 * self._smooth_level
+            cx = viz.center().x()
+            max_r = max(2.6, min(4.2, viz.height() * 0.40))
+            painter.setPen(Qt.PenStyle.NoPen)
+            if self._hud_glow:
+                outer = QColor(secondary_col)
+                outer.setAlpha(int(45 + 45 * pulse))
+                painter.setBrush(outer)
+                painter.drawEllipse(QPointF(cx, mid_y), max_r * (1.75 + 0.35 * pulse + lift), max_r * (1.25 + 0.25 * pulse))
+            painter.setBrush(primary_col)
+            r = max_r * (0.76 + 0.16 * pulse)
+            painter.drawEllipse(QPointF(cx, mid_y), r, r)
+        else:
+            # dot_scope: 2-row (or 3-row on wide) braided mini oscilloscope dot matrix
+            cols = max(15, min(27, int(round(viz.width() / 6.2))))
+            rows = 3 if viz.height() >= 10.5 else 2
+            dx = viz.width() / max(1, cols - 1)
+            row_span = min(viz.height() - 2.6, 5.4 if rows == 2 else 7.2)
+            dy = row_span / max(1, rows - 1)
+            y0 = mid_y - row_span / 2.0
+            dim_alpha = 32 if not th.is_light else 42
+            hist_len = len(self._energy_history)
+            painter.setPen(Qt.PenStyle.NoPen)
+            for c in range(cols):
+                u = c / max(1, cols - 1)
+                window = 0.35 + 0.65 * (math.sin(u * math.pi) ** 0.75)
+                h_idx = min(hist_len - 1, int(u * (hist_len - 1)))
+                amp = (0.28 + 0.72 * max(self._smooth_level * 0.80, self._energy_history[h_idx])) * window
+                y_a = 0.5 + 0.48 * amp * math.sin(u * 8.5 - self._phase * 1.55)
+                y_b = 0.5 + 0.46 * amp * math.sin(u * 6.4 + self._phase * 1.2 + 1.2)
+                px = viz.left() + c * dx
+                for r in range(rows):
+                    v = r / max(1, rows - 1)
+                    py = y0 + r * dy
+                    b_a = math.exp(-((v - y_a) ** 2) / 0.11)
+                    b_b = math.exp(-((v - y_b) ** 2) / 0.13) * 0.88
+                    bright = max(b_a, b_b)
+                    col = QColor(primary_col if b_a >= b_b else secondary_col)
+                    col.setAlpha(int(dim_alpha + (255 - dim_alpha) * min(1.0, bright)))
+                    rad = 0.85 + 1.15 * min(1.0, bright)
+                    painter.setBrush(col)
+                    painter.drawEllipse(QPointF(px, py), rad, rad)
 
     def _draw_lang_chip(self, painter: QPainter, chip_rect: QRectF, text: str, font: QFont) -> None:
         th = self._theme

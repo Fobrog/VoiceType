@@ -179,6 +179,7 @@ class TestConfig(unittest.TestCase):
                     "hud_show_timer",
                     "hud_show_lang",
                     "hud_glow",
+                    "hud_show_border",
                     "hud_size",
                     "hud_shape",
                     "hud_opacity",
@@ -1391,13 +1392,14 @@ class TestUI(unittest.TestCase):
     def test_settings_dialog_hud_controls_presets_live_preview_and_save(self) -> None:
         from voicetype.ui.settings_dialog import HUD_PRESETS, HUD_PRESET_ORDER
 
-        expected_11_keys = {
+        expected_hud_keys = {
             "hud_show_mic",
             "hud_show_text",
             "hud_show_hotkey",
             "hud_show_timer",
             "hud_show_lang",
             "hud_glow",
+            "hud_show_border",
             "hud_size",
             "hud_shape",
             "hud_opacity",
@@ -1414,13 +1416,13 @@ class TestUI(unittest.TestCase):
                 dlg.hud_preview_changed.connect(emitted.append)
                 self.assertEqual(len(emitted), 0)
 
-                # All 5 quick presets emit hud_preview_changed ONCE with all 11 keys & sync checked chip
+                # All 5 quick presets emit hud_preview_changed ONCE with all 12 keys & sync checked chip
                 for pkey in HUD_PRESET_ORDER:
                     before = len(emitted)
                     dlg._hud_preset_btns[pkey].click()
                     self.assertEqual(len(emitted), before + 1)
                     payload = emitted[-1]
-                    self.assertEqual(set(payload.keys()), expected_11_keys)
+                    self.assertEqual(set(payload.keys()), expected_hud_keys)
                     for k, expected_v in HUD_PRESETS[pkey].items():
                         self.assertEqual(payload[k], expected_v, f"Preset {pkey} mismatch for {k}")
                     for k_btn, chip in dlg._hud_preset_btns.items():
@@ -2329,6 +2331,96 @@ class TestUpdaterAndUninstall(unittest.TestCase):
             body = rep.read_text(encoding="utf-8")
             self.assertIn("SELF_TEST_OK", body)
             self.assertIn("onnx_asr_preprocessors=OK", body)
+
+    def test_hud_border_toggle_and_thin_bar_distinct_animations(self) -> None:
+        # 1. Config persistence for hud_show_border
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            cfg = AppConfig(hud_show_border=False, hud_glow=False, hud_shape="bar", hud_animation="bars")
+            cfg.save(cfg_path)
+            loaded = AppConfig.load(cfg_path)
+            self.assertFalse(loaded.hud_show_border)
+            self.assertFalse(loaded.hud_options_dict()["hud_show_border"])
+            self.assertEqual(loaded.hud_shape, "bar")
+            self.assertEqual(loaded.hud_animation, "bars")
+
+        # 2. Rendered pixels differ when border is toggled OFF vs ON (pill & bar)
+        for shape in ("pill", "bar"):
+            btn = FloatingMicButton(
+                "Right Ctrl",
+                hud_options={
+                    "hud_shape": shape,
+                    "hud_size": "medium",
+                    "hud_glow": False,
+                    "hud_show_border": True,
+                    "hud_animation": "wave",
+                },
+                embedded=True,
+            )
+            btn.set_recording_preview(True)
+            btn._phase = 1.8
+            btn._smooth_level = 0.65
+            img_on = btn.grab().toImage().convertToFormat(btn.grab().toImage().Format.Format_ARGB32)
+            raw_on = bytes(img_on.constBits())
+
+            btn.apply_hud_options({"hud_show_border": False})
+            img_off = btn.grab().toImage().convertToFormat(img_on.format())
+            raw_off = bytes(img_off.constBits())
+            self.assertNotEqual(raw_on, raw_off, f"hud_show_border toggle had no visual effect on shape={shape}")
+            btn.close()
+            btn.deleteLater()
+
+        # 3. All 4 animation styles render visibly distinct pixels on thin bar (hud_shape='bar')
+        bar_renders: dict[str, bytes] = {}
+        bar = FloatingMicButton(
+            "Right Ctrl",
+            hud_options={"hud_shape": "bar", "hud_size": "medium", "hud_glow": True, "hud_show_border": True},
+            embedded=True,
+        )
+        bar.set_recording_preview(True)
+        bar._phase = 2.1
+        bar._smooth_level = 0.72
+        bar._energy_history = [0.68] * len(bar._energy_history)
+        for anim in ("dot_scope", "wave", "bars", "none"):
+            bar.apply_hud_options({"hud_animation": anim})
+            img = bar.grab().toImage()
+            img = img.convertToFormat(img.Format.Format_ARGB32)
+            bar_renders[anim] = bytes(img.constBits())
+        bar.close()
+        bar.deleteLater()
+
+        styles = list(bar_renders.keys())
+        for i in range(len(styles)):
+            for j in range(i + 1, len(styles)):
+                self.assertNotEqual(
+                    bar_renders[styles[i]],
+                    bar_renders[styles[j]],
+                    f"Thin bar animations '{styles[i]}' and '{styles[j]}' rendered identically!",
+                )
+
+        # 4. SettingsDialog exposes border toggle, emits live preview, and persists on save
+        prev_lang = get_language()
+        set_language("ru")
+        try:
+            dlg = SettingsDialog(AppConfig(ui_language="ru", hud_show_border=True), "tinyasr-en-ru-uk • ONNX")
+            self.assertTrue(dlg._hud_show_border_cb.isChecked())
+            emitted: list[dict] = []
+            dlg.hud_preview_changed.connect(emitted.append)
+            dlg._hud_show_border_cb.setChecked(False)
+            self.assertFalse(dlg.current_hud_options()["hud_show_border"])
+            self.assertFalse(dlg._hud_preview_stage.preview_pill._hud_show_border)
+            self.assertTrue(any(e.get("hud_show_border") is False for e in emitted))
+
+            saved: list[AppConfig] = []
+            dlg.config_saved.connect(saved.append)
+            dlg._on_save()
+            self.assertEqual(len(saved), 1)
+            self.assertFalse(saved[0].hud_show_border)
+            dlg.close()
+            dlg.deleteLater()
+            _QT_APP.processEvents()
+        finally:
+            set_language(prev_lang)
 
     def test_models_and_speech_presets_filtered_by_ui_language(self) -> None:
         from voicetype.ui.settings_dialog import _models_list

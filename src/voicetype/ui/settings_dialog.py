@@ -807,6 +807,7 @@ HUD_PRESETS: dict[str, dict[str, object]] = {
         "hud_show_timer": False,
         "hud_show_lang": False,
         "hud_glow": True,
+        "hud_show_border": True,
         "hud_size": "medium",
         "hud_shape": "pill",
         "hud_animation": "dot_scope",
@@ -819,6 +820,7 @@ HUD_PRESETS: dict[str, dict[str, object]] = {
         "hud_show_timer": False,
         "hud_show_lang": False,
         "hud_glow": True,
+        "hud_show_border": True,
         "hud_size": "medium",
         "hud_shape": "pill",
         "hud_animation": "dot_scope",
@@ -831,6 +833,7 @@ HUD_PRESETS: dict[str, dict[str, object]] = {
         "hud_show_timer": False,
         "hud_show_lang": False,
         "hud_glow": True,
+        "hud_show_border": True,
         "hud_size": "compact",
         "hud_shape": "pill",
         "hud_animation": "wave",
@@ -843,6 +846,7 @@ HUD_PRESETS: dict[str, dict[str, object]] = {
         "hud_show_timer": False,
         "hud_show_lang": False,
         "hud_glow": True,
+        "hud_show_border": True,
         "hud_size": "compact",
         "hud_shape": "bar",
         "hud_animation": "wave",
@@ -855,6 +859,7 @@ HUD_PRESETS: dict[str, dict[str, object]] = {
         "hud_show_timer": True,
         "hud_show_lang": True,
         "hud_glow": True,
+        "hud_show_border": True,
         "hud_size": "wide",
         "hud_shape": "rounded",
         "hud_animation": "dot_scope",
@@ -1625,6 +1630,7 @@ class SettingsDialog(FramelessDialog):
             "hud_show_timer": bool(getattr(config, "hud_show_timer", False)),
             "hud_show_lang": bool(getattr(config, "hud_show_lang", False)),
             "hud_glow": bool(getattr(config, "hud_glow", True)),
+            "hud_show_border": bool(getattr(config, "hud_show_border", True)),
             "hud_size": getattr(config, "hud_size", "medium") or "medium",
             "hud_shape": getattr(config, "hud_shape", "pill") or "pill",
             "hud_opacity": max(40, min(100, int(getattr(config, "hud_opacity", 95) or 95))),
@@ -1797,6 +1803,20 @@ class SettingsDialog(FramelessDialog):
                 subtitle=t("sub_hud_glow"),
                 icon_name="sparkles",
                 search_tags="hud border glow halo ambient",
+            )
+        )
+
+        self._hud_show_border_cb = self._new_toggle(bool(init_hud_opts["hud_show_border"]))
+        self._hud_show_border_cb.toggled.connect(self._on_hud_option_changed)
+        self._hud_rows.append(
+            self._add_row(
+                1,
+                hud_elem_card,
+                t("cb_hud_show_border"),
+                self._hud_show_border_cb,
+                subtitle=t("sub_hud_show_border"),
+                icon_name="shapes",
+                search_tags="hud border outline stroke frame edge обводка рамка контур",
             )
         )
         hud_cols.addWidget(hud_elem_card, 1, Qt.AlignmentFlag.AlignTop)
@@ -3010,6 +3030,7 @@ class SettingsDialog(FramelessDialog):
             "hud_show_timer": bool(self._hud_show_timer_cb.isChecked()),
             "hud_show_lang": bool(self._hud_show_lang_cb.isChecked()),
             "hud_glow": bool(self._hud_glow_cb.isChecked()),
+            "hud_show_border": bool(self._hud_show_border_cb.isChecked()),
             "hud_size": self._hud_size_combo.currentData() or "medium",
             "hud_shape": self._hud_shape_combo.currentData() or "pill",
             "hud_opacity": max(40, min(100, int(self._hud_opacity_ctrl.value()))),
@@ -3063,6 +3084,7 @@ class SettingsDialog(FramelessDialog):
             self._hud_show_timer_cb.setChecked(bool(preset["hud_show_timer"]))
             self._hud_show_lang_cb.setChecked(bool(preset["hud_show_lang"]))
             self._hud_glow_cb.setChecked(bool(preset["hud_glow"]))
+            self._hud_show_border_cb.setChecked(bool(preset.get("hud_show_border", True)))
             self._select_combo_data(self._hud_size_combo, str(preset["hud_size"]))
             self._select_combo_data(self._hud_shape_combo, str(preset["hud_shape"]))
             self._select_combo_data(self._hud_anim_combo, str(preset["hud_animation"]))
@@ -3778,6 +3800,7 @@ class SettingsDialog(FramelessDialog):
         self._config.hud_show_timer = self._hud_show_timer_cb.isChecked()
         self._config.hud_show_lang = self._hud_show_lang_cb.isChecked()
         self._config.hud_glow = self._hud_glow_cb.isChecked()
+        self._config.hud_show_border = self._hud_show_border_cb.isChecked()
         self._config.hud_size = self._hud_size_combo.currentData() or "medium"
         self._config.hud_shape = self._hud_shape_combo.currentData() or "pill"
         self._config.hud_opacity = max(40, min(100, int(self._hud_opacity_ctrl.value())))
