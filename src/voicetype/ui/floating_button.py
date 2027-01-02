@@ -187,6 +187,7 @@ class FloatingMicButton(QWidget):
         self._appear_t: float = 1.0
         self._appear_target: float = 1.0
         self._hiding_anim: bool = False
+        self._pending_idle_on_hide: bool = False
         self._state_pulse: float = 0.0
 
         # Drag vs click tracking
@@ -483,6 +484,7 @@ class FloatingMicButton(QWidget):
         """Reliably pop up the pill on top of foreground apps with smooth spring reveal."""
         was_hidden = not self.isVisible() or self._hiding_anim
         self._hiding_anim = False
+        self._pending_idle_on_hide = False
         self.ensure_on_screen()
         if was_hidden and animate:
             self._appear_t = 0.0
@@ -498,10 +500,34 @@ class FloatingMicButton(QWidget):
         QTimer.singleShot(0, self.raise_topmost)
         self._sync_anim_timer()
 
-    def hide_animated(self) -> None:
-        """Smoothly fade out the pill and hide once transparent (0% idle CPU)."""
+    def _reset_to_idle_now(self) -> None:
+        """Silently reset internal visual state to IDLE (used once fully hidden)."""
+        self._flash_timer.stop()
+        self._pending_idle_on_hide = False
+        self._recording_preview_active = False
+        self._state = self.STATE_IDLE
+        self._status_text = ""
+        self._level = 0.0
+        self._smooth_level = 0.0
+        self._locked = False
+        self._load_progress = None
+        self._state_pulse = 0.0
+
+    def hide_animated(self, *, reset_to_idle: bool = False) -> None:
+        """Smoothly fade out the pill and hide once transparent (0% idle CPU).
+
+        When reset_to_idle=True, keeps the current visual state (e.g. red recording
+        or green Done) throughout the fade-out so the purple IDLE pill never flashes
+        behind it, then resets to STATE_IDLE cleanly once invisible.
+        """
+        self._flash_timer.stop()
         if not self.isVisible():
+            if reset_to_idle:
+                self._reset_to_idle_now()
             return
+        if reset_to_idle:
+            self._pending_idle_on_hide = True
+            self._recording_preview_active = False
         self._hiding_anim = True
         self._appear_target = 0.0
         self._sync_anim_timer()
@@ -518,8 +544,8 @@ class FloatingMicButton(QWidget):
         self._hiding_anim = False
         self._appear_t = 1.0
         self._appear_target = 1.0
-        if not self._embedded:
-            self.setWindowOpacity(self._effective_opacity())
+        if self._pending_idle_on_hide:
+            self._reset_to_idle_now()
         super().hideEvent(event)
         self._sync_anim_timer()
 
@@ -559,6 +585,7 @@ class FloatingMicButton(QWidget):
         """Toggle a gentle synthetic voice animation while previewing recording colors/HUD in Settings."""
         self._recording_preview_active = bool(active)
         if active:
+            self._pending_idle_on_hide = False
             self._state = self.STATE_RECORDING
             self._status_text = ""
             self._rec_start_time = time.monotonic() - 4.0
@@ -581,6 +608,7 @@ class FloatingMicButton(QWidget):
     def set_state(self, state: str, message: str = "", flash_ms: int = 0) -> None:
         self._flash_timer.stop()
         self._recording_preview_active = False
+        self._pending_idle_on_hide = False
         prev_state = self._state
         self._state = state
         self._status_text = message
@@ -602,12 +630,19 @@ class FloatingMicButton(QWidget):
 
     def _end_flash(self) -> None:
         if self._state in (self.STATE_DONE, self.STATE_ERROR):
-            self._state = self.STATE_IDLE
-            self._status_text = ""
-            self._state_pulse = 0.0
-            self._sync_anim_timer()
-            self.update()
             self.flash_finished.emit()
+            if self._hiding_anim:
+                return
+            if not self.isVisible():
+                if self._state in (self.STATE_DONE, self.STATE_ERROR):
+                    self._reset_to_idle_now()
+                return
+            if self._state in (self.STATE_DONE, self.STATE_ERROR):
+                self._state = self.STATE_IDLE
+                self._status_text = ""
+                self._state_pulse = 0.0
+                self._sync_anim_timer()
+                self.update()
 
     def _close_button_rect(self) -> QRectF:
         if self._hud_shape == "bar":
@@ -637,10 +672,10 @@ class FloatingMicButton(QWidget):
                 self._appear_t = self._appear_target
             if not self._embedded:
                 self.setWindowOpacity(self._effective_opacity())
-            if self._hiding_anim and self._appear_t <= 0.02:
-                self._hiding_anim = False
-                self.hide()
-                return
+        if self._hiding_anim and self._appear_t <= 0.02:
+            self._hiding_anim = False
+            self.hide()
+            return
 
         if self._state_pulse > 0.005:
             self._state_pulse *= 0.86
@@ -648,7 +683,9 @@ class FloatingMicButton(QWidget):
                 self._state_pulse = 0.0
 
         if self._state == self.STATE_RECORDING:
-            if self._recording_preview_active:
+            if self._hiding_anim:
+                self._level = 0.0
+            elif self._recording_preview_active:
                 # Smooth breathing waveform during Settings HUD/color preview
                 self._level = 0.34 + 0.36 * (0.5 + 0.5 * math.sin(self._phase * 0.85))
             self._smooth_level = self._smooth_level * 0.62 + self._level * 0.38

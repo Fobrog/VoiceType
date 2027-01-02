@@ -266,7 +266,8 @@ class VoiceController(QObject):
         else:
             if self._floating.isVisible():
                 if mode == "recording":
-                    self._floating.hide_animated()
+                    if not self._floating._hiding_anim:
+                        self._floating.hide_animated(reset_to_idle=(self._state == "idle"))
                 else:
                     self._floating.hide()
 
@@ -275,9 +276,24 @@ class VoiceController(QObject):
 
     def _set_ui_state(self, state: str, short_msg: str = "", flash_ms: int = 0) -> None:
         self._state = state
-        self._floating.set_state(state, short_msg, flash_ms=flash_ms)
-        if state == "idle":
-            self._floating.set_active_language(self._resolve_hud_language(self._recording_layout_lang))
+        mode = self._effective_floating_mode()
+        preview_active = hasattr(self, "_preview_pill_timer") and self._preview_pill_timer.isActive()
+        defer_idle_until_hidden = (
+            state == "idle"
+            and mode != "always"
+            and not preview_active
+            and self._floating.isVisible()
+        )
+        if defer_idle_until_hidden:
+            if mode == "recording":
+                self._floating.hide_animated(reset_to_idle=True)
+            else:
+                self._floating.hide()
+                self._floating.set_state("idle", short_msg, flash_ms=0)
+        else:
+            self._floating.set_state(state, short_msg, flash_ms=flash_ms)
+            if state == "idle":
+                self._floating.set_active_language(self._resolve_hud_language(self._recording_layout_lang))
         self._sync_floating_visibility()
 
         hk = format_hotkey(self._config.hotkey)
@@ -879,7 +895,14 @@ class VoiceController(QObject):
         )
 
     def _end_pill_preview(self) -> None:
+        mode = self._effective_floating_mode()
         if self._floating._recording_preview_active and not self._recorder.is_recording and not self._transcribing:
+            if mode == "recording" and self._state == "idle" and self._floating.isVisible():
+                self._floating.hide_animated(reset_to_idle=True)
+                self._sync_floating_visibility()
+                return
+            if mode == "hidden" and self._state == "idle":
+                self._floating.hide()
             self._floating.set_recording_preview(False)
         self._sync_floating_visibility()
 
@@ -956,6 +979,9 @@ class VoiceController(QObject):
         self._settings_dialog = None
         self._hotkeys.set_paused(False)
         self._preview_pill_timer.stop()
+        mode = self._effective_floating_mode()
+        if mode != "always" and self._state == "idle" and self._floating.isVisible():
+            self._floating.hide()
         if self._floating._recording_preview_active and not self._recorder.is_recording:
             self._floating.set_recording_preview(False)
         # Ensure live theme & HUD previews revert cleanly if user clicked Cancel

@@ -2422,6 +2422,112 @@ class TestUpdaterAndUninstall(unittest.TestCase):
         finally:
             set_language(prev_lang)
 
+    def test_recording_only_hud_never_flashes_purple_idle_pill_while_hiding(self) -> None:
+        from voicetype.app import VoiceController
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            AppConfig(floating_mode="recording", hud_shape="pill", auto_check_updates=False).save(cfg_path)
+            with (
+                patch("voicetype.app.CONFIG_PATH", cfg_path),
+                patch("voicetype.app.AppConfig.load", return_value=AppConfig.load(cfg_path)),
+                patch("voicetype.app.GlobalHotkeyManager") as mock_hk,
+                patch("voicetype.app.VoiceController._load_model_async"),
+            ):
+                mock_hk.return_value = types.SimpleNamespace(
+                    start=lambda: None,
+                    stop=lambda: None,
+                    clear_lock=lambda: None,
+                    set_paused=lambda _p: None,
+                    update=lambda **_kw: None,
+                )
+                ctrl = VoiceController(_QT_APP)
+                try:
+                    fl = ctrl._floating
+
+                    # Case 1: Recording (fully revealed) -> idle fades out AS recording, NOT purple IDLE
+                    ctrl._set_ui_state("recording")
+                    fl._appear_t = 1.0
+                    self.assertTrue(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_RECORDING)
+                    ctrl._set_ui_state("idle")
+                    self.assertTrue(fl._hiding_anim)
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_RECORDING)
+                    self.assertTrue(fl._pending_idle_on_hide)
+
+                    # Mid-fade frame STILL renders RECORDING (never purple IDLE)
+                    fl._tick_animation()
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_RECORDING)
+
+                    # Drive fade-out animation to completion -> hides and silently resets to IDLE while invisible
+                    for _ in range(40):
+                        if not fl.isVisible():
+                            break
+                        fl._tick_animation()
+                    _QT_APP.processEvents()
+                    self.assertFalse(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_IDLE)
+                    self.assertFalse(fl._pending_idle_on_hide)
+
+                    # Case 1b: Instant press-and-release before reveal tick (_appear_t == 0.0) still hides cleanly
+                    ctrl._set_ui_state("recording")
+                    self.assertAlmostEqual(fl._appear_t, 0.0)
+                    ctrl._set_ui_state("idle")
+                    fl._tick_animation()
+                    _QT_APP.processEvents()
+                    self.assertFalse(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_IDLE)
+
+                    # Case 2: Done flash ends -> fades out AS green DONE, NOT purple IDLE
+                    ctrl._set_ui_state("done", "Готово!", flash_ms=1000)
+                    fl._appear_t = 1.0
+                    self.assertTrue(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_DONE)
+                    fl._end_flash()
+                    self.assertTrue(fl._hiding_anim)
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_DONE)
+                    self.assertTrue(fl._pending_idle_on_hide)
+                    for _ in range(40):
+                        if not fl.isVisible():
+                            break
+                        fl._tick_animation()
+                    _QT_APP.processEvents()
+                    self.assertFalse(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_IDLE)
+
+                    # Case 3: Settings recording preview timeout fades out AS red recording, NOT purple IDLE
+                    ctrl._on_hud_preview_changed(ctrl._config.hud_options_dict())
+                    self.assertTrue(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_RECORDING)
+                    ctrl._preview_pill_timer.stop()
+                    ctrl._end_pill_preview()
+                    self.assertTrue(fl._hiding_anim)
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_RECORDING)
+                    for _ in range(40):
+                        if not fl.isVisible():
+                            break
+                        fl._tick_animation()
+                    _QT_APP.processEvents()
+                    self.assertFalse(fl.isVisible())
+                    self.assertEqual(fl._state, FloatingMicButton.STATE_IDLE)
+
+                    # Case 4: Standalone FloatingMicButton._end_flash() still resets to IDLE when not hiding
+                    standalone = FloatingMicButton("Right Ctrl")
+                    standalone.set_state(FloatingMicButton.STATE_DONE, "Done")
+                    standalone.show()
+                    standalone._end_flash()
+                    self.assertEqual(standalone._state, FloatingMicButton.STATE_IDLE)
+                    standalone.close()
+                    standalone.deleteLater()
+                finally:
+                    ctrl._idle_timer.stop()
+                    ctrl._fg_timer.stop()
+                    ctrl._preview_pill_timer.stop()
+                    ctrl._tray.hide()
+                    ctrl._floating.close()
+                    ctrl._progress_win.close()
+                    _QT_APP.processEvents()
+
     def test_models_and_speech_presets_filtered_by_ui_language(self) -> None:
         from voicetype.ui.settings_dialog import _models_list
 
